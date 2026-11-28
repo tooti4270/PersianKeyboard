@@ -1,20 +1,33 @@
 package ir.keyboard.persian
 
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.LinearLayout
 
 class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var prefs: Prefs
     private var keyboardView: KeyboardView? = null
+    private var toolbarView: ToolbarView? = null
+    private var panelView: PanelView? = null
+    private var rootView: LinearLayout? = null
+    private var builtTheme: KbTheme? = null
+    private var panelShown = false
 
     private var lang = Lang.FA
     private var symbols = false
     private var shift = ShiftState.OFF
+
+    // double-tap on a paired letter types its alt (e.g. ص ص -> ض)
+    private var lastCommitted: String? = null
+    private var lastCommitTime = 0L
 
     private val persianTypeface: Typeface by lazy {
         loadFont("fonts/persian.ttf") ?: Typeface.create("sans-serif", Typeface.NORMAL)
@@ -30,18 +43,55 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onCreateInputView(): View {
-        val view = KeyboardView(this)
-        view.listener = this
-        keyboardView = view
+        buildViews()
         refresh()
-        return view
+        return rootView!!
+    }
+
+    private fun buildViews() {
+        val theme = currentTheme()
+        builtTheme = theme
+
+        val kb = KeyboardView(this)
+        kb.listener = this
+        keyboardView = kb
+
+        val tb = ToolbarView(this, theme)
+        tb.onAction = { action -> onToolbarAction(action) }
+        toolbarView = tb
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.addView(tb)
+        root.addView(kb)
+        rootView = root
+
+        val pv = PanelView(this, theme)
+        pv.onBack = { showKeyboard() }
+        pv.onEmoji = { emoji ->
+            currentInputConnection?.commitText(emoji, 1)
+            resetTap()
+        }
+        pv.onClipItem = { item ->
+            currentInputConnection?.commitText(item, 1)
+            resetTap()
+            showKeyboard()
+        }
+        pv.onClearHistory = {
+            prefs.clipHistory = emptyList()
+            pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
+            pv.invalidate()
+        }
+        panelView = pv
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         symbols = false
         shift = ShiftState.OFF
-        refresh()
+        resetTap()
+        captureClip()
+        if (panelShown) showKeyboard() else refresh()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -59,6 +109,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun refresh() {
+        if (builtTheme != currentTheme()) {
+            val wasPanel = panelShown
+            buildViews()
+            if (wasPanel) {
+                panelView?.let { setInputView(it) }
+            } else {
+                rootView?.let { setInputView(it) }
+            }
+        }
         keyboardView?.setState(
             rows = Layouts.get(lang, symbols),
             theme = currentTheme(),
@@ -69,10 +128,95 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         )
     }
 
+    // ------------------------------------------------------------ toolbar & panels
+
+    private fun onToolbarAction(action: ToolbarAction) {
+        when (action) {
+            ToolbarAction.EMOJI -> showPanel(PanelMode.EMOJI)
+            ToolbarAction.CLIPBOARD -> showPanel(PanelMode.CLIPBOARD)
+            ToolbarAction.SETTINGS -> {
+                val intent = Intent(this, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+            }
+            ToolbarAction.CURSOR_LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+            ToolbarAction.CURSOR_RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+        }
+    }
+
+    private fun showPanel(mode: PanelMode) {
+        val pv = panelView ?: return
+        if (mode == PanelMode.CLIPBOARD) {
+            captureClip()
+            pv.clipItems = mergedClipItems()
+        }
+        pv.setMode(mode)
+        panelShown = true
+        setInputView(pv)
+    }
+
+    private fun showKeyboard() {
+        panelShown = false
+        rootView?.let { setInputView(it) }
+        refresh()
+    }
+
+    // ------------------------------------------------------------ clipboard
+
+    private fun currentClipText(): String? = try {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
+        } else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Save the current clipboard content into the history (newest first, max 20). */
+    private fun captureClip() {
+        val current = currentClipText() ?: return
+        val history = prefs.clipHistory
+        if (history.firstOrNull() == current) return
+        prefs.clipHistory = (listOf(current) + history.filter { it != current }).take(20)
+    }
+
+    private fun mergedClipItems(): List<String> {
+        val history = prefs.clipHistory
+        val current = currentClipText()
+        return if (current != null && history.firstOrNull() != current) {
+            (listOf(current) + history).distinct()
+        } else history
+    }
+
+    // ------------------------------------------------------------ keys
+
+    private fun resetTap() {
+        lastCommitted = null
+        lastCommitTime = 0L
+    }
+
     override fun onKey(key: Key, useAlt: Boolean) {
         val ic = currentInputConnection ?: return
         when (key.type) {
             KeyType.CHAR -> {
+                // double-tap: ص then ص again quickly becomes ض
+                if (!useAlt && !symbols && shift == ShiftState.OFF && key.alt != null) {
+                    val now = SystemClock.uptimeMillis()
+                    val prev = try {
+                        ic.getTextBeforeCursor(1, 0)?.toString()
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (lastCommitted == key.label && prev == key.label &&
+                        now - lastCommitTime < DOUBLE_TAP_MS
+                    ) {
+                        ic.deleteSurroundingText(1, 0)
+                        ic.commitText(key.alt, 1)
+                        resetTap()
+                        return
+                    }
+                }
                 val shifted = shift != ShiftState.OFF && !symbols
                 val text = when {
                     useAlt -> key.alt ?: key.label
@@ -81,23 +225,33 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     else -> key.label
                 }
                 ic.commitText(text, 1)
+                lastCommitted = text
+                lastCommitTime = SystemClock.uptimeMillis()
                 if (shift == ShiftState.ONCE) {
                     shift = ShiftState.OFF
                     refresh()
                 }
             }
 
-            KeyType.SPACE -> ic.commitText(" ", 1)
+            KeyType.SPACE -> {
+                ic.commitText(" ", 1)
+                resetTap()
+            }
 
             KeyType.BACK -> {
+                resetTap()
                 val selected = ic.getSelectedText(0)
                 if (!selected.isNullOrEmpty()) ic.commitText("", 1)
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
 
-            KeyType.ENTER -> handleEnter()
+            KeyType.ENTER -> {
+                resetTap()
+                handleEnter()
+            }
 
             KeyType.SHIFT -> {
+                resetTap()
                 shift = when (shift) {
                     ShiftState.OFF -> ShiftState.ONCE
                     ShiftState.ONCE -> ShiftState.LOCK
@@ -107,12 +261,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
 
             KeyType.SYMBOLS -> {
+                resetTap()
                 symbols = !symbols
                 shift = ShiftState.OFF
                 refresh()
             }
 
             KeyType.LANG -> {
+                resetTap()
                 lang = if (lang == Lang.FA) Lang.EN else Lang.FA
                 prefs.lang = lang
                 symbols = false
@@ -142,5 +298,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         Typeface.createFromAsset(assets, path)
     } catch (e: Exception) {
         null
+    }
+
+    companion object {
+        private const val DOUBLE_TAP_MS = 400L
     }
 }

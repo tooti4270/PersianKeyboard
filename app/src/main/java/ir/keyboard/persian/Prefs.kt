@@ -13,4 +13,12 @@ class Prefs(context: Context) {
     var lang: Lang
         get() = if (sp.getString("lang", "fa") == "en") Lang.EN else Lang.FA
         set(value) = sp.edit().putString("lang", if (value == Lang.EN) "en" else "fa").apply()
+
+    /** Clipboard history, most recent first. Items are joined with \u0001. */
+    var clipHistory: List<String>
+        get() = sp.getString("clip_history", "")
+            ?.split("\u0001")
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        set(value) = sp.edit().putString("clip_history", value.joinToString("\u0001")).apply()
 }
