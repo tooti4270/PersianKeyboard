@@ -297,7 +297,16 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (prefs.voiceInput) tools += DashTile("🎤", "صوتی", DashIds.VOICE)
         pv.dashModel = DashModel(
             tools = tools,
-            themeIds = listOf("system") + Themes.ALL.map { it.id },
+            themeIds = run {
+                val ids = listOf("system") + Themes.ALL.map { it.id }
+                // keep the dashboard compact: curated themes, plus the active
+                // Clink theme (of 183) so it stays visible/selected there
+                if (prefs.theme.startsWith("clink-") && prefs.theme !in ids) {
+                    ids + prefs.theme
+                } else {
+                    ids
+                }
+            },
             currentTheme = prefs.theme,
             currentThemeName = if (prefs.theme == "system") "مطابق سیستم" else Themes.nameOf(prefs.theme),
             heightPercent = prefs.heightPercent,

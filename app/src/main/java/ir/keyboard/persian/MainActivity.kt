@@ -410,7 +410,8 @@ class MainActivity : Activity() {
             setTextColor(colSub)
             setPadding(dp(4), 0, dp(4), dp(8))
         })
-        val options = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
+        val options = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name } +
+            ClinkThemes.ALL.map { it.id to it.name }
         for (pair in options.chunked(2)) {
             val r = row()
             r.layoutParams = LinearLayout.LayoutParams(

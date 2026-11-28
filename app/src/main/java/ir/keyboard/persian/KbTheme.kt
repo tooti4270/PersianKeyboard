@@ -76,6 +76,12 @@ object Themes {
         ThemeDef("gold", "طلایی", t(0xFF211A05, 0xFF382D0A, 0xFF2C2408, 0xFF4A3D10, 0xFFFBF3D9, 0xFFBFA95E, 0xFFD9A92B)),
     )
 
-    fun byId(id: String): KbTheme? = ALL.firstOrNull { it.id == id }?.theme
-    fun nameOf(id: String): String = ALL.firstOrNull { it.id == id }?.name ?: id
+    fun byId(id: String): KbTheme? =
+        ALL.firstOrNull { it.id == id }?.theme
+            ?: ClinkThemes.ALL.firstOrNull { it.id == id }?.theme
+
+    fun nameOf(id: String): String =
+        ALL.firstOrNull { it.id == id }?.name
+            ?: ClinkThemes.ALL.firstOrNull { it.id == id }?.name
+            ?: id
 }
