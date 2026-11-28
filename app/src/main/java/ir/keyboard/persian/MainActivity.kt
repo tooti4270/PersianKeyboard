@@ -1095,11 +1095,15 @@ class MainActivity : Activity() {
         val cur = currentVersionCode()
         if (cur <= 0) return
         val seen = prefs.lastSeenVersion
-        if (seen == 0) {
+        if (cur <= seen) return
+        if (seen == 0 && !prefs.hasPriorState()) {
+            // brand-new install: nothing to announce. (An upgrade from a
+            // version older than this system has seen == 0 too, but its
+            // store is full of settings — that case must still get the
+            // dialog; the old silent seed swallowed it, e.g. 1.0.28 → 1.0.32.)
             prefs.lastSeenVersion = cur
             return
         }
-        if (cur <= seen) return
         prefs.lastSeenVersion = cur
         var notes = ""
         if (prefs.pendingWhatsNewCode == cur) {

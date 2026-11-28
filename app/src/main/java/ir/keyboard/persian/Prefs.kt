@@ -324,6 +324,16 @@ class Prefs(context: Context) {
         e.apply()
     }
 
+    /**
+     * True when the store already holds real user state — i.e. this is an
+     * upgrade, not a brand-new install. Used by the what's-new dialog: a
+     * fresh install stays silent, an upgrade always gets its notes.
+     */
+    fun hasPriorState(): Boolean = sp.all.keys.any {
+        it != "last_seen_version" && it != "pending_whatsnew" &&
+            it != "pending_whatsnew_code"
+    }
+
     /** Last app versionCode the user has seen (for the post-update dialog). */
     var lastSeenVersion: Int
         get() = sp.getInt("last_seen_version", 0)
