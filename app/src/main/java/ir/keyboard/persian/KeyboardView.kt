@@ -204,6 +204,7 @@ class KeyboardView(context: Context) : View(context) {
     private var previewBox: KeyBox? = null
     private var previewAlt = false
     private var longPressed = false
+    private var spaceLongFired = false
 
     private fun altPreviewActive(): Boolean {
         val box = activeBox ?: return false
@@ -225,6 +226,7 @@ class KeyboardView(context: Context) : View(context) {
             KeyType.SPACE -> {
                 // hold space = switch language (the separate language key was removed)
                 consumed = true
+                spaceLongFired = true
                 buzz(25)
                 haptic()
                 listener?.onKey(box.key, true)
@@ -547,7 +549,7 @@ class KeyboardView(context: Context) : View(context) {
                 val current = activeBox
                 // space trackpad: dragging on space moves the text cursor
                 if (i >= 0 && current != null && current.key.type == KeyType.SPACE &&
-                    prefs.spaceTrackpad
+                    prefs.spaceTrackpad && !spaceLongFired
                 ) {
                     val steps = ((e.getX(i) - downX) / dp(16f)).toInt()
                     if (steps != trackpadSteps) {
@@ -624,6 +626,7 @@ class KeyboardView(context: Context) : View(context) {
         trackpadSteps = 0
         consumed = false
         longPressed = false
+        spaceLongFired = false
         previewAlt = false
         backDragDeleted = 0
         glideSeq.clear()
@@ -678,6 +681,7 @@ class KeyboardView(context: Context) : View(context) {
         glideSeq.clear()
         backDragDeleted = 0
         consumed = false
+        spaceLongFired = false
         invalidate()
     }
 

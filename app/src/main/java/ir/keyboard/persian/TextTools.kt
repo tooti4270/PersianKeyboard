@@ -149,8 +149,14 @@ object TextFixer {
         s = sb.toString()
         s = s.replace(Regex(" +"), " ")
         s = s.replace(Regex(" +([،.؛؟!:])"), "$1")
-        s = s.replace(Regex("([،؛؟!.:])(\\p{L})"), "$1 $2")
-        s = s.replace("می ", "می\u200C").replace("نمی ", "نمی\u200C")
+        // space after Persian punctuation; '.' and ':' only before
+        // Arabic-script letters, so URLs/Latin text (example.com) stay intact
+        s = s.replace(Regex("([،؛؟!])(\\p{L})"), "$1 $2")
+        s = s.replace(Regex("([.:])([\u0600-\u06FF])"), "$1 $2")
+        // می/نمی take a ZWNJ only as standalone verb prefixes; the old blind
+        // replace also glued words that merely end in می (رسمی است → رسمی‌است)
+        s = s.replace(Regex("(^|\\s)می\\s+"), "$1می\u200C")
+        s = s.replace(Regex("(^|\\s)نمی\\s+"), "$1نمی\u200C")
         s = s.replace(Regex("(\\p{L}) (ها|های)(?=[\\s،.؛؟!:]|$)"), "$1\u200C$2")
         return s
     }

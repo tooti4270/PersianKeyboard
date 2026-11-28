@@ -73,6 +73,7 @@ class MainActivity : Activity() {
                 "کیبورد فارسی", "برای ورود، قفل گوشی را باز کن",
             )
             if (intent != null) {
+                lockPromptShowing = true
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, 61)
                 return
@@ -80,11 +81,33 @@ class MainActivity : Activity() {
         }
         showHome()
         maybeShowWhatsNew()
-        if (prefs.autoUpdateCheck) checkUpdate()
+        if (prefs.autoUpdateCheck) checkUpdate(manual = false)
     }
 
     override fun onBackPressed() {
         if (currentPage != "home") showHome() else super.onBackPressed()
+    }
+
+    private var lockPromptShowing = false
+
+    override fun onResume() {
+        super.onResume()
+        // the lock gate used to live only in onCreate: returning to the app
+        // from recents after the unlock window never re-locked it
+        if (isFinishing || lockPromptShowing || !::prefs.isInitialized) return
+        val km = getSystemService(KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        if (prefs.appLock && km?.isKeyguardSecure == true &&
+            System.currentTimeMillis() > prefs.unlockedUntil
+        ) {
+            val intent = km.createConfirmDeviceCredentialIntent(
+                "کیبورد فارسی", "برای ورود، قفل گوشی را باز کن",
+            )
+            if (intent != null) {
+                lockPromptShowing = true
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, 61)
+            }
+        }
     }
 
     private fun newRoot(): LinearLayout = LinearLayout(this).apply {
@@ -169,25 +192,21 @@ class MainActivity : Activity() {
         })
         root.addView(section("به‌روزرسانی"))
         root.addView(card().apply {
-            updateStatusView = TextView(this@MainActivity).apply {
-                text = "نسخهٔ فعلی: ${currentVersionName()}"
-                textSize = 13f
-                setTextColor(colSub)
-            }
-            addView(updateStatusView)
-            updateNotesView = TextView(this@MainActivity).apply {
-                textSize = 13f
-                setTextColor(colText)
-                setPadding(0, dp(6), 0, dp(2))
-                visibility = View.GONE
-            }
-            addView(updateNotesView)
-            updateButton = actionButton("بررسی به‌روزرسانی") { onUpdateButton() }
-            addView(row().apply { addView(updateButton) })
-            addView(switchRow(
-                "بررسی خودکار", "هر بار که برنامه باز شود، نسخهٔ جدید چک شود",
-                prefs.autoUpdateCheck
-            ) { prefs.autoUpdateCheck = it })
+            addView(row().apply {
+                slimVersionView = TextView(this@MainActivity).apply {
+                    text = "نسخهٔ فعلی: ${currentVersionName()}"
+                    textSize = 13f
+                    setTextColor(colSub)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                }
+                addView(slimVersionView)
+                addView(Button(this@MainActivity).apply {
+                    text = "بررسی"
+                    setOnClickListener { checkUpdate(manual = true) }
+                })
+            })
         })
         root.addView(section("بخش‌ها"))
         root.addView(row().apply {
@@ -362,6 +381,15 @@ class MainActivity : Activity() {
                 textSize = 12f
                 setTextColor(colSub)
                 setPadding(0, dp(8), 0, 0)
+            })
+        })
+
+        root.addView(section("به‌روزرسانی"))
+        root.addView(card().apply {
+            addView(switchRow("بررسی خودکار", "هر بار که برنامه باز شود، اگر نسخهٔ جدیدی بود یک پنجره نشان داده شود", prefs.autoUpdateCheck) { prefs.autoUpdateCheck = it })
+            addView(divider())
+            addView(row().apply {
+                addView(actionButton("بررسی به‌روزرسانی") { checkUpdate(manual = true) })
             })
         })
 
@@ -575,11 +603,12 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 61) {
+            lockPromptShowing = false
             if (resultCode == RESULT_OK) {
                 prefs.unlockedUntil = System.currentTimeMillis() + 5 * 60_000L
                 showHome()
                 maybeShowWhatsNew()
-                if (prefs.autoUpdateCheck) checkUpdate()
+                if (prefs.autoUpdateCheck) checkUpdate(manual = false)
             } else {
                 finish()
             }
@@ -627,12 +656,18 @@ class MainActivity : Activity() {
             if (uri != null) {
                 try {
                     val file = File(filesDir, if (requestCode == 41) "custom_bg.jpg" else "custom_key.jpg")
+                    var copied = false
                     contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(file).use { out -> input.copyTo(out) }
+                        copied = true
                     }
-                    if (requestCode == 41) prefs.customBgImage = file.absolutePath
-                    else prefs.customKeyImage = file.absolutePath
-                    Toast.makeText(this, "عکس ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                    if (copied) {
+                        if (requestCode == 41) prefs.customBgImage = file.absolutePath
+                        else prefs.customKeyImage = file.absolutePath
+                        Toast.makeText(this, "عکس ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
+                    }
                 } catch (e: Exception) {
                     Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
                 }
@@ -1050,11 +1085,10 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ in-app update
 
-    private var updateStatusView: TextView? = null
-    private var updateNotesView: TextView? = null
-    private var updateButton: Button? = null
+    private var slimVersionView: TextView? = null
     private var latestRemoteCode = -1
     private var latestRemoteNotes = ""
+    private var updatePromptShown = false
 
     /** After an update, show once what changed in the version just installed. */
     private fun maybeShowWhatsNew() {
@@ -1101,13 +1135,7 @@ class MainActivity : Activity() {
         "?"
     }
 
-    private fun onUpdateButton() {
-        if (latestRemoteCode > currentVersionCode()) downloadAndInstall()
-        else checkUpdate()
-    }
-
-    private fun checkUpdate() {
-        updateStatusView?.text = "در حال بررسی…"
+    private fun checkUpdate(manual: Boolean) {
         Thread {
             try {
                 val conn = URL(
@@ -1123,23 +1151,49 @@ class MainActivity : Activity() {
                     latestRemoteCode = remote
                     latestRemoteNotes = remoteNotes
                     if (remote > currentVersionCode()) {
-                        updateStatusView?.text = "نسخهٔ جدید آماده است: $remoteName 🎉"
-                        updateButton?.text = "دانلود و نصب نسخهٔ جدید"
-                        if (remoteNotes.isNotBlank()) {
-                            updateNotesView?.text = "تغییرات این نسخه:\n$remoteNotes"
-                            updateNotesView?.visibility = View.VISIBLE
+                        if (manual || !updatePromptShown) {
+                            updatePromptShown = true
+                            showUpdateDialog(remoteName, remoteNotes)
                         }
-                    } else {
-                        updateStatusView?.text = "برنامه به‌روز است ✓ (نسخه ${currentVersionName()})"
-                        updateButton?.text = "بررسی به‌روزرسانی"
+                    } else if (manual) {
+                        Toast.makeText(
+                            this, "برنامه به‌روز است ✓ (نسخه ${currentVersionName()})",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    updateStatusView?.text = "بررسی ناموفق بود؛ اینترنت را بررسی کن."
+                if (manual) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this, "بررسی ناموفق بود؛ اینترنت را بررسی کن.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
             }
         }.start()
+    }
+
+    /** The update window: appears only when a newer version actually exists. */
+    private fun showUpdateDialog(remoteName: String, notes: String) {
+        if (isFinishing || isDestroyed) return
+        val message = buildString {
+            append("نسخهٔ $remoteName آمادهٔ نصب است.")
+            if (notes.isNotBlank()) {
+                append("\n\nتغییرات این نسخه:\n")
+                append(notes)
+            }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("نسخهٔ جدید آماده است 🎉")
+            .setMessage(message)
+            .setPositiveButton("دانلود و نصب") { d, _ ->
+                d.dismiss()
+                downloadAndInstall()
+            }
+            .setNegativeButton("بعداً") { d, _ -> d.dismiss() }
+            .show()
     }
 
     private fun downloadAndInstall() {
@@ -1160,8 +1214,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, "اول اجازهٔ نصب از این برنامه را روشن کن، بعد دوباره بزن", Toast.LENGTH_LONG).show()
             return
         }
-        updateButton?.isEnabled = false
-        updateStatusView?.text = "در حال دانلود نسخهٔ جدید…"
+        val progress = android.app.AlertDialog.Builder(this)
+            .setMessage("در حال دانلود نسخهٔ جدید…")
+            .setCancelable(false)
+            .create()
+        progress.show()
         Thread {
             try {
                 val dir = File(cacheDir, "updates").apply { mkdirs() }
@@ -1175,8 +1232,7 @@ class MainActivity : Activity() {
                     FileOutputStream(out).use { input.copyTo(it) }
                 }
                 runOnUiThread {
-                    updateButton?.isEnabled = true
-                    updateStatusView?.text = "دانلود تمام شد؛ نصب‌کننده باز می‌شود…"
+                    progress.dismiss()
                     try {
                         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
                         startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -1185,13 +1241,13 @@ class MainActivity : Activity() {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         })
                     } catch (e: Exception) {
-                        updateStatusView?.text = "باز کردن نصب‌کننده ناموفق بود."
+                        Toast.makeText(this, "باز کردن نصب‌کننده ناموفق بود.", Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    updateButton?.isEnabled = true
-                    updateStatusView?.text = "دانلود ناموفق بود؛ دوباره تلاش کن."
+                    progress.dismiss()
+                    Toast.makeText(this, "دانلود ناموفق بود؛ اینترنت را بررسی کن.", Toast.LENGTH_SHORT).show()
                 }
             }
         }.start()

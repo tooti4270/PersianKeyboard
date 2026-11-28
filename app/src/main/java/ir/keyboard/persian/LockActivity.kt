@@ -16,8 +16,10 @@ class LockActivity : Activity() {
         val prefs = Prefs(this)
         val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
         if (km == null || !km.isKeyguardSecure) {
-            // no device lock set: nothing to ask for, stop nagging
-            prefs.unlockedUntil = Long.MAX_VALUE
+            // no device lock set right now: nothing to ask for. Only a short
+            // grace period — a permanent unlock here used to keep the app
+            // lock disabled forever even after the user set a PIN later.
+            prefs.unlockedUntil = System.currentTimeMillis() + 5 * 60_000L
             finish()
             return
         }
@@ -29,7 +31,7 @@ class LockActivity : Activity() {
             "کیبورد فارسی", "برای باز کردن کلیپ‌بورد، قفل گوشی را باز کن",
         )
         if (intent == null) {
-            prefs.unlockedUntil = Long.MAX_VALUE
+            prefs.unlockedUntil = System.currentTimeMillis() + 5 * 60_000L
             finish()
             return
         }

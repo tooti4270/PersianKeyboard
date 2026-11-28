@@ -407,6 +407,14 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     fun showMode(m: PanelMode) {
         mode = m
+        // the kaomoji/GIF tabs move or vanish with their toggles; a stale
+        // index past the end crashed currentEmojis() (CATEGORIES[tab - 1])
+        val maxTab = when {
+            showGifTab -> gifTabIndex
+            showKaomojiTab -> kaomojiTabIndex
+            else -> EmojiData.CATEGORIES.size
+        }
+        if (tab > maxTab) tab = 0
         page = 0
         clipPage = 0
         actionItem = null
@@ -432,7 +440,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
             PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
             PanelMode.DASHBOARD -> headerH + dp(288f) + pagerH + bottomBarH
-            PanelMode.TRANSLATE -> headerH + dp(176f) + bottomBarH
+            PanelMode.TRANSLATE -> headerH + dp(224f) + bottomBarH
         }
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
     }
@@ -1097,6 +1105,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     }
 
     private fun calcTap(label: String) {
+        if (label == ".") {
+            // a second '.' in one number made evaluate() give up silently
+            val seg = calcExpr.takeLastWhile { it.isDigit() || it == '.' }
+            if (seg.contains('.')) return
+        }
         when (label) {
             "C" -> calcExpr = ""
             "⌫" -> calcExpr = calcExpr.dropLast(1)
@@ -1221,6 +1234,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (deleteHeld && !deleteZone(e.x, e.y)) {
+                    deleteHeld = false
+                    handler.removeCallbacks(deleteRepeat)
+                }
                 velocityTracker?.addMovement(e)
                 if (mode == PanelMode.EMOJI && toneBase == null) {
                     if (!scrollMoved &&
@@ -1250,6 +1267,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 deleteHeld = false
                 handler.removeCallbacks(deleteRepeat)
                 handler.removeCallbacks(longPress)
+                handler.removeCallbacks(toneRunnable)
+                toneBase = null
+                toneFired = false
+                downCellEmoji = null
                 pendingItem = null
                 scrollMoved = false
                 velocityTracker?.recycle()

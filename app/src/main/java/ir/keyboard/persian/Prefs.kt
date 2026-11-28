@@ -278,16 +278,47 @@ class Prefs(context: Context) {
     /** All stored values, for the backup file. */
     fun exportAll(): Map<String, Any?> = HashMap(sp.all)
 
-    /** Restore values written by exportAll (unknown types are skipped). */
+    private val INT_KEYS = setOf(
+        "height_percent", "vibration_strength", "key_sound_preset",
+        "custom_bg", "custom_key", "custom_text",
+        "grad_a", "grad_b", "grad_key",
+        "last_seen_version", "pending_whatsnew_code", "key_text_scale",
+    )
+    private val LONG_KEYS = setOf("unlocked_until")
+    private val BOOL_KEYS = setOf(
+        "f_clip_suggestion", "f_edit_panel", "f_voice", "f_skin_tones",
+        "f_emoji_search", "f_emoji_word", "f_kaomoji", "f_calc", "f_shortcuts",
+        "f_incognito", "f_floating", "f_one_handed", "f_auto_spacing",
+        "f_double_space", "f_auto_cap", "f_undo", "f_drag_delete", "f_glide",
+        "f_autocorrect", "double_tap_alt", "key_sound", "key_vibration",
+        "auto_update_check", "smart_correct", "datetime_insert", "text_fixer",
+        "space_trackpad", "password_privacy", "gif_panel", "translate_tool",
+        "app_lock",
+    )
+    private val STRING_KEYS = setOf(
+        "theme", "lang", "clip_history", "clip_pinned", "emoji_recents",
+        "one_handed_side", "custom_bg_image", "custom_key_image",
+        "key_sound_pack", "key_font", "gif_key", "pending_whatsnew",
+        "key_shape", "shortcuts",
+    )
+
+    /**
+     * Restore a backup written by exportAll. Only known keys with the type
+     * their getter expects are written — a hand-edited or cross-version
+     * backup used to be able to store e.g. a String under an Int key, after
+     * which every getInt threw ClassCastException and the app crash-looped.
+     * The store is cleared first, so a restore is a restore, not a merge.
+     */
     fun importAll(values: Map<String, Any?>) {
         val e = sp.edit()
+        e.clear()
         for ((k, v) in values) {
-            when (v) {
-                is Boolean -> e.putBoolean(k, v)
-                is Int -> e.putInt(k, v)
-                is Long -> e.putLong(k, v)
-                is Float -> e.putFloat(k, v)
-                is String -> e.putString(k, v)
+            when {
+                k in INT_KEYS -> (v as? Number)?.let { e.putInt(k, it.toInt()) }
+                k in LONG_KEYS -> (v as? Number)?.let { e.putLong(k, it.toLong()) }
+                k in BOOL_KEYS -> (v as? Boolean)?.let { e.putBoolean(k, it) }
+                k in STRING_KEYS -> (v as? String)?.let { e.putString(k, it) }
+                else -> Unit
             }
         }
         e.apply()

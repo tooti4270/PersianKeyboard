@@ -276,6 +276,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             shiftState = shift,
             typeface = if (lang == Lang.FA || prefs.keyFont == "vazir") faTypeface() else englishTypeface,
         )
+        // buildViews() (on a theme change) creates a fresh unpadded root;
+        // without this the one-handed/floating layout silently drops
+        applyLayoutMode()
     }
 
     // ------------------------------------------------------------ toolbar & panels
@@ -373,7 +376,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 }
             },
             currentTheme = prefs.theme,
-            currentThemeName = if (prefs.theme == "system") "مطابق سیستم" else Themes.nameOf(prefs.theme),
+            currentThemeName = when (prefs.theme) {
+                "system" -> "مطابق سیستم"
+                "dynamic" -> "هماهنگ با گوشی"
+                "gradient" -> "گرادیان من"
+                else -> Themes.nameOf(prefs.theme)
+            },
             heightPercent = prefs.heightPercent,
             pills1 = listOf(
                 DashPill("ناشناس", prefs.incognito, DashIds.INCOGNITO),
@@ -868,7 +876,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 gifResults = results
-                gifLoaded = true
+                // only latch on success: one failed load used to brick the
+                // tab with «چیزی پیدا نشد» until the service restarted
+                gifLoaded = results.isNotEmpty()
                 panelView?.gifThumbs = thumbs
                 panelView?.gifMessage = if (results.isEmpty()) {
                     "چیزی پیدا نشد. کلید API یا اینترنت را بررسی کن."
@@ -937,6 +947,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     // ------------------------------------------------------------ translate
 
     private var translateSrc = ""
+    private var translateGen = 0
     private var translateFromSelection = false
     private var translateFaToEn = true
 
@@ -983,6 +994,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.translateDirText = if (translateFaToEn) "فارسی ← انگلیسی" else "انگلیسی ← فارسی"
         pv.translateBusy = true
         pv.translateResult = ""
+        val gen = ++translateGen
         val src = translateSrc
         val sl = if (translateFaToEn) "fa" else "en"
         val tl = if (translateFaToEn) "en" else "fa"
@@ -1005,6 +1017,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 }
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                // a slower older request must not overwrite the newer one
+                if (gen != translateGen) return@post
                 panelView?.translateBusy = false
                 panelView?.translateResult = if (out.isBlank()) {
                     "خطا در ترجمه؛ اینترنت را بررسی کن و دوباره بزن."
@@ -1270,18 +1284,32 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun deleteOneGlyph() {
         val ic = currentInputConnection ?: return
         val before = try {
-            ic.getTextBeforeCursor(4, 0)?.toString()
+            ic.getTextBeforeCursor(16, 0)?.toString()
         } catch (e: Exception) {
             null
         } ?: ""
         if (before.isEmpty()) return
-        val last = before.length - 1
-        val n = if (last >= 1 && before[last - 1].isHighSurrogate() &&
-            before[last].isLowSurrogate()
-        ) {
-            2
-        } else {
-            1
+        var n = 0
+        try {
+            // grapheme clusters: ZWJ families, skin tones, flags, keycaps
+            // and variation selectors delete as one unit, not code unit by unit
+            val bi = java.text.BreakIterator.getCharacterInstance()
+            bi.setText(before)
+            val end = bi.last()
+            val start = bi.previous()
+            if (start != java.text.BreakIterator.DONE && end > start) n = end - start
+        } catch (e: Exception) {
+            n = 0
+        }
+        if (n <= 0) {
+            val last = before.length - 1
+            n = if (last >= 1 && before[last - 1].isHighSurrogate() &&
+                before[last].isLowSurrogate()
+            ) {
+                2
+            } else {
+                1
+            }
         }
         onDeleteChars(n)
     }
@@ -1289,6 +1317,18 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onDeleteChars(count: Int) {
         val ic = currentInputConnection ?: return
         if (count <= 0) return
+        if (searchMode) {
+            // drag-delete while searching edits the query, not the document
+            repeat(count) {
+                if (searchQuery.isEmpty()) {
+                    exitSearch()
+                    return
+                }
+                searchQuery = searchQuery.dropLast(1)
+            }
+            updateSearchStrip()
+            return
+        }
         if (prefs.undoButton) {
             val gone = ic.getTextBeforeCursor(count, 0)?.toString() ?: ""
             if (gone.isNotEmpty()) undoBuffer = (gone + undoBuffer).take(200)
