@@ -256,34 +256,138 @@ class MainActivity : Activity() {
         currentPage = "themes"
         val root = newRoot()
         root.addView(backHeader("تم‌ها"))
-        root.addView(card().apply {
-            val group = RadioGroup(this@MainActivity)
-            val themeOptions = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
-            themeOptions.forEach { (value, title) ->
-                group.addView(RadioButton(this@MainActivity).apply {
-                    id = View.generateViewId()
-                    tag = value
-                    setTextColor(colText)
-                    isChecked = prefs.theme == value
-                    val dotColor = Themes.byId(value)?.primary
-                    text = if (dotColor != null) {
-                        android.text.SpannableString("●  $title").apply {
-                            setSpan(
-                                android.text.style.ForegroundColorSpan(dotColor),
-                                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                            )
-                        }
-                    } else {
-                        title
-                    }
+        root.addView(TextView(this).apply {
+            text = "هر تم را با پیش‌نمایش زندهٔ کیبوردش ببین و انتخاب کن."
+            textSize = 12f
+            setTextColor(colSub)
+            setPadding(dp(4), 0, dp(4), dp(8))
+        })
+        val options = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
+        for (pair in options.chunked(2)) {
+            val r = row()
+            r.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            for ((id, name) in pair) {
+                r.addView(themeCard(id, name))
+            }
+            if (pair.size == 1) {
+                r.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
                 })
             }
-            group.setOnCheckedChangeListener { g, checkedId ->
-                (g.findViewById<View>(checkedId)?.tag as? String)?.let { prefs.theme = it }
-            }
-            addView(group)
-        })
+            root.addView(r)
+        }
         setContentView(pageScroll(root))
+    }
+
+    /** A gallery card for one theme: a live mini-keyboard preview in its colors. */
+    private fun themeCard(id: String, name: String): View {
+        val t = Themes.byId(id) ?: KbTheme.LIGHT
+        val c = card()
+        c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            setMargins(dp(4), dp(4), dp(4), dp(4))
+        }
+        c.isClickable = true
+        c.setOnClickListener {
+            prefs.theme = id
+            showThemes()
+        }
+        val preview = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                setColor(t.background)
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        val previewRows = listOf(
+            listOf("ص", "ث", "ق", "ف", "ع", "ه"),
+            listOf("ش", "س", "ی", "ب", "ل", "ا"),
+        )
+        for (rowKeys in previewRows) {
+            preview.addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                for (k in rowKeys) {
+                    addView(TextView(this@MainActivity).apply {
+                        text = k
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        setTextColor(t.text)
+                        background = GradientDrawable().apply {
+                            setColor(t.key)
+                            cornerRadius = dp(4).toFloat()
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f).apply {
+                            setMargins(dp(1), dp(1), dp(1), dp(1))
+                        }
+                    })
+                }
+            })
+        }
+        preview.addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            addView(TextView(this@MainActivity).apply {
+                text = "!#1"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(t.text)
+                background = GradientDrawable().apply {
+                    setColor(t.fnKey)
+                    cornerRadius = dp(4).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1.1f).apply {
+                    setMargins(dp(1), dp(1), dp(1), dp(1))
+                }
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = if (id == "system") "سیستم" else name
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(t.hint)
+                background = GradientDrawable().apply {
+                    setColor(t.key)
+                    cornerRadius = dp(4).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(26), 2.6f).apply {
+                    setMargins(dp(1), dp(1), dp(1), dp(1))
+                }
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "⏎"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(t.text)
+                background = GradientDrawable().apply {
+                    setColor(t.fnKey)
+                    cornerRadius = dp(4).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1.1f).apply {
+                    setMargins(dp(1), dp(1), dp(1), dp(1))
+                }
+            })
+        })
+        c.addView(preview)
+        val nameRow = row()
+        nameRow.addView(TextView(this).apply {
+            text = name
+            textSize = 14f
+            setTextColor(colText)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(0, dp(6), 0, 0)
+        })
+        if (prefs.theme == id) {
+            nameRow.addView(TextView(this).apply {
+                text = "✓ فعال"
+                textSize = 12f
+                setTextColor(colAccent)
+                setPadding(0, dp(6), 0, 0)
+            })
+        }
+        c.addView(nameRow)
+        return c
     }
 
     // ------------------------------------------------------------ sounds page

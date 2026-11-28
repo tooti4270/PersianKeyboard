@@ -570,6 +570,21 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         bottomSpacer?.visibility = if (bottom > 0) View.VISIBLE else View.GONE
     }
 
+    /** While a panel is open, the system Back key returns to the typing page
+     *  instead of closing the whole keyboard. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && panelShown) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && panelShown) {
+            showKeyboard()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     private fun showKeyboard() {
         panelShown = false
         rootView?.let { setInputView(it) }

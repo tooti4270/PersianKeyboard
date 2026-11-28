@@ -48,15 +48,15 @@ class KeyboardView(context: Context) : View(context) {
     private val boxes = mutableListOf<KeyBox>()
 
     // ---- sizes (scaled from the 1080 px design) ----
-    private val padH = dp(6f)
-    private val padTop = dp(8f)
-    private val padBottom = dp(10f)
+    private val padH = dp(11f)
+    private val padTop = dp(11f)
+    private val padBottom = dp(13f)
     private val gap = dp(4f)
     private val rowGap = dp(6f)
     private val keyH = dp(50f)
     private val shortKeyH = dp(40f)
     private val radius = dp(9f)
-    private val shadowDy = dp(1.2f)
+    private val shadowDy = dp(2f)
     private var bottomInset = 0
 
     // ---- paints ----
@@ -258,10 +258,13 @@ class KeyboardView(context: Context) : View(context) {
     private fun layoutKeys() {
         boxes.clear()
         if (width == 0) return
-        var y = padTop
+        // the same scale onMeasure applies to the view height must apply to the
+        // layout too, or the bottom rows sink below the visible area
+        val scale = prefs.heightPercent / 100f
+        var y = padTop * scale
         rows.forEachIndexed { i, row ->
-            if (i > 0) y += rowGap
-            val h = rowHeight(row)
+            if (i > 0) y += rowGap * scale
+            val h = rowHeight(row) * scale
             val inset = width * row.inset
             val available = width - 2 * padH - 2 * inset - gap * (row.keys.size - 1)
             val unit = available / row.keys.sumOf { it.weight.toDouble() }.toFloat()
@@ -292,7 +295,7 @@ class KeyboardView(context: Context) : View(context) {
         val r = box.rect
 
         val bw = maxOf(r.width() * 1.3f, dp(62f))
-        val bh = dp(64f)
+        val bh = dp(68f)
         var cx = r.centerX()
         cx = cx.coerceIn(padH + bw / 2, width - padH - bw / 2)
         // float well above the key so the finger never covers it; for the first
@@ -309,7 +312,7 @@ class KeyboardView(context: Context) : View(context) {
 
         textPaint.typeface = labelTypeface
         textPaint.color = theme.text
-        textPaint.textSize = sp(34f)
+        textPaint.textSize = sp(36f)
         val fm = textPaint.fontMetrics
         val baseline = (top + bottom) / 2 - (fm.ascent + fm.descent) / 2
         canvas.drawText(text, cx, baseline, textPaint)
@@ -318,17 +321,27 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawKey(canvas: Canvas, box: KeyBox) {
         val r = box.rect
         val key = box.key
+        val pressed = box === activeBox
 
-        keyPaint.color = theme.shadow
-        tmpRect.set(r.left, r.top + shadowDy, r.right, r.bottom + shadowDy)
-        canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+        // a raised key casts a bottom edge; a pressed key sinks in (no edge,
+        // slightly inset) so typing feels physical instead of tapping glass
+        if (!pressed) {
+            keyPaint.color = theme.shadow
+            tmpRect.set(r.left, r.top + shadowDy, r.right, r.bottom + shadowDy)
+            canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+        }
 
         keyPaint.color = when {
-            box === activeBox -> theme.pressed
+            pressed -> theme.pressed
             key.fn -> theme.fnKey
             else -> theme.key
         }
-        canvas.drawRoundRect(r, radius, radius, keyPaint)
+        if (pressed) {
+            tmpRect.set(r.left + dp(1f), r.top + dp(1.5f), r.right - dp(1f), r.bottom - dp(0.5f))
+            canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+        } else {
+            canvas.drawRoundRect(r, radius, radius, keyPaint)
+        }
 
         when (key.type) {
             KeyType.CHAR, KeyType.SYMBOLS -> drawLabel(canvas, box)
