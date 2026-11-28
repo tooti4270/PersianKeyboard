@@ -30,6 +30,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     // optional features (all gated by settings toggles)
     private var searchMode = false
     private var searchQuery = ""
+    private var searchTargetGif = false
     private var undoBuffer = ""
     private var lastClipSuggested: String? = null
     private var editActions: List<() -> Unit> = emptyList()
@@ -173,7 +174,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
             pv.refreshData()
         }
-        pv.onSearch = { enterSearch() }
+        pv.onSearch = { if (pv.gifTabActive()) enterGifSearch() else enterSearch() }
+        pv.onGifTabShown = { onGifTabShown() }
+        pv.onGifTap = { i -> sendGif(i) }
+        pv.onTranslateAction = { a -> translateAction(a) }
         pv.onEditAction = { i -> editActions.getOrNull(i)?.invoke() }
         pv.onCalcInsert = { v ->
             currentInputConnection?.commitText(v, 1)
@@ -254,6 +258,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private fun refresh() {
         toolbarView?.showEdit = prefs.editPanel
         toolbarView?.showCalc = prefs.calculator && !prefs.editPanel
+        toolbarView?.showTranslate = prefs.translateTool
         if (builtTheme != currentTheme()) {
             val wasPanel = panelShown
             buildViews()
@@ -281,6 +286,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             ToolbarAction.CLIPBOARD -> showPanel(PanelMode.CLIPBOARD)
             ToolbarAction.EDIT -> showPanel(PanelMode.EDIT)
             ToolbarAction.CALC -> showPanel(PanelMode.CALC)
+            ToolbarAction.TRANSLATE -> openTranslate()
             ToolbarAction.COPY -> currentInputConnection?.performContextMenuAction(android.R.id.copy)
             ToolbarAction.CUT -> currentInputConnection?.performContextMenuAction(android.R.id.cut)
             ToolbarAction.PASTE -> currentInputConnection?.performContextMenuAction(android.R.id.paste)
@@ -292,7 +298,28 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun showPanel(mode: PanelMode) {
         val pv = panelView ?: return
+        if (mode == PanelMode.CLIPBOARD && prefs.appLock &&
+            System.currentTimeMillis() > prefs.unlockedUntil
+        ) {
+            val launched = try {
+                startActivity(
+                    android.content.Intent(this, LockActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            } catch (e: Exception) {
+                false
+            }
+            if (launched) {
+                android.widget.Toast.makeText(
+                    this, "اول قفل را باز کن، بعد دوباره بزن", android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                return
+            }
+            // if the lock screen cannot open, fall through to the panel
+        }
         pv.showKaomojiTab = prefs.kaomoji
+        pv.showGifTab = prefs.gifPanel
         pv.showSkinTones = prefs.skinTones
         pv.showSearchButton = prefs.emojiSearch
         chipView?.visibility = View.GONE
@@ -665,11 +692,21 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (searchMode) {
             searchMode = false
             searchQuery = ""
+            searchTargetGif = false
         }
         stripView?.visibility = View.GONE
     }
 
     private fun updateSearchStrip() {
+        if (searchTargetGif) {
+            stripView?.items = emptyList()
+            stripView?.hintText = if (searchQuery.isEmpty()) {
+                "اسم GIF را بنویس و Enter بزن…"
+            } else {
+                "جستجوی GIF: $searchQuery — Enter = جستجو"
+            }
+            return
+        }
         val q = searchQuery
         val results = if (q.isEmpty()) {
             emptyList()
@@ -754,6 +791,251 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         refresh()
     }
 
+    // ------------------------------------------------------------ GIF (Tenor)
+
+    private var gifResults: List<Pair<String, String>> = emptyList() // preview -> full
+    private var gifLoaded = false
+
+    private fun enterGifSearch() {
+        searchMode = true
+        searchTargetGif = true
+        searchQuery = ""
+        showKeyboard()
+        stripView?.visibility = View.VISIBLE
+        updateSearchStrip()
+    }
+
+    private fun onGifTabShown() {
+        val pv = panelView ?: return
+        if (prefs.gifKey.isBlank()) {
+            pv.gifMessage = "برای GIF یک کلید رایگان Tenor لازم است.\n" +
+                "از console.cloud.google.com بساز\n" +
+                "و در تنظیمات برنامه، بخش «کلید GIF» بگذار."
+            return
+        }
+        if (!gifLoaded) loadGifTrending()
+    }
+
+    private fun httpGet(url: String): String? = try {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 9000
+        conn.readTimeout = 9000
+        conn.setRequestProperty("User-Agent", "PersianKeyboard")
+        if (conn.responseCode in 200..299) {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } else {
+            null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun fetchTenor(endpoint: String, query: String?) {
+        val pv = panelView ?: return
+        pv.gifMessage = "… در حال بارگذاری"
+        pv.gifThumbs = emptyList()
+        Thread {
+            val key = java.net.URLEncoder.encode(prefs.gifKey.trim(), "UTF-8")
+            val url = if (query == null) {
+                "https://tenor.googleapis.com/v2/featured?key=$key&limit=24&media_filter=tinygif,gif"
+            } else {
+                val q = java.net.URLEncoder.encode(query, "UTF-8")
+                "https://tenor.googleapis.com/v2/search?q=$q&key=$key&limit=24&media_filter=tinygif,gif"
+            }
+            val json = httpGet(url)
+            val results = mutableListOf<Pair<String, String>>()
+            if (json != null) {
+                try {
+                    val arr = org.json.JSONObject(json).getJSONArray("results")
+                    for (i in 0 until arr.length()) {
+                        val formats = arr.getJSONObject(i).getJSONObject("media_formats")
+                        val preview = formats.getJSONObject("tinygif").getString("url")
+                        val full = formats.optJSONObject("gif")?.getString("url") ?: preview
+                        results += preview to full
+                    }
+                } catch (e: Exception) {
+                    // malformed response: handled by the empty-results message below
+                }
+            }
+            val thumbs = results.map { (preview, _) ->
+                try {
+                    java.net.URL(preview).openStream().use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                gifResults = results
+                gifLoaded = true
+                panelView?.gifThumbs = thumbs
+                panelView?.gifMessage = if (results.isEmpty()) {
+                    "چیزی پیدا نشد. کلید API یا اینترنت را بررسی کن."
+                } else {
+                    null
+                }
+            }
+        }.start()
+    }
+
+    private fun loadGifTrending() = fetchTenor("featured", null)
+
+    private fun searchGif(q: String) = fetchTenor("search", q)
+
+    private fun sendGif(index: Int) {
+        val ic = currentInputConnection ?: return
+        val full = gifResults.getOrNull(index)?.second ?: return
+        android.widget.Toast.makeText(this, "… در حال ارسال GIF", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            val file = try {
+                val dir = java.io.File(cacheDir, "gifs").apply { mkdirs() }
+                val f = java.io.File(dir, "gif_${System.currentTimeMillis()}.gif")
+                java.net.URL(full).openStream().use { input ->
+                    f.outputStream().use { out -> input.copyTo(out) }
+                }
+                f
+            } catch (e: Exception) {
+                null
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                var sent = false
+                val info = currentInputEditorInfo
+                val conn = currentInputConnection
+                if (file != null && info != null && conn != null) {
+                    try {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this, packageName + ".fileprovider", file,
+                        )
+                        try {
+                            grantUriPermission(
+                                info.packageName, uri,
+                                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        } catch (e: Exception) {
+                            // some editors do not need the grant
+                        }
+                        val content = androidx.core.view.inputmethod.InputContentInfoCompat
+                            .create(uri, "image/gif", "GIF")
+                        sent = androidx.core.view.inputmethod.InputConnectionCompat
+                            .commitContent(conn, info, content, 0, null)
+                    } catch (e: Exception) {
+                        sent = false
+                    }
+                }
+                if (!sent) {
+                    // the editor does not accept rich content: send the link instead
+                    conn?.commitText(full, 1)
+                }
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------ translate
+
+    private var translateSrc = ""
+    private var translateFromSelection = false
+    private var translateFaToEn = true
+
+    private fun openTranslate() {
+        val ic = currentInputConnection ?: return
+        val sel = try {
+            ic.getSelectedText(0)?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        if (!sel.isNullOrBlank()) {
+            translateSrc = sel.trim()
+            translateFromSelection = true
+        } else {
+            val before = try {
+                ic.getTextBeforeCursor(200, 0)?.toString()
+            } catch (e: Exception) {
+                null
+            } ?: ""
+            val sentence = before.replace("\n", " ")
+                .split('.', '؟', '!', '?', '؛')
+                .lastOrNull { it.isNotBlank() }
+                ?.trim()
+                ?.takeLast(120)
+                ?: ""
+            if (sentence.isEmpty()) {
+                android.widget.Toast.makeText(
+                    this, "متنی برای ترجمه نیست؛ اول چیزی بنویس یا انتخاب کن",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                return
+            }
+            translateSrc = sentence
+            translateFromSelection = false
+        }
+        translateFaToEn = translateSrc.any { it.code in 0x600..0x6FF }
+        showPanel(PanelMode.TRANSLATE)
+        fetchTranslate()
+    }
+
+    private fun fetchTranslate() {
+        val pv = panelView ?: return
+        pv.translateSource = translateSrc
+        pv.translateDirText = if (translateFaToEn) "فارسی ← انگلیسی" else "انگلیسی ← فارسی"
+        pv.translateBusy = true
+        pv.translateResult = ""
+        val src = translateSrc
+        val sl = if (translateFaToEn) "fa" else "en"
+        val tl = if (translateFaToEn) "en" else "fa"
+        Thread {
+            val q = java.net.URLEncoder.encode(src, "UTF-8")
+            val json = httpGet(
+                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$q",
+            )
+            var out = ""
+            if (json != null) {
+                try {
+                    val segments = org.json.JSONArray(json).getJSONArray(0)
+                    val sb = StringBuilder()
+                    for (i in 0 until segments.length()) {
+                        sb.append(segments.getJSONArray(i).getString(0))
+                    }
+                    out = sb.toString()
+                } catch (e: Exception) {
+                    out = ""
+                }
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                panelView?.translateBusy = false
+                panelView?.translateResult = if (out.isBlank()) {
+                    "خطا در ترجمه؛ اینترنت را بررسی کن و دوباره بزن."
+                } else {
+                    out
+                }
+            }
+        }.start()
+    }
+
+    private fun translateAction(action: String) {
+        val pv = panelView ?: return
+        val ic = currentInputConnection ?: return
+        when (action) {
+            "swap" -> {
+                translateFaToEn = !translateFaToEn
+                fetchTranslate()
+            }
+            "replace", "insert" -> {
+                val result = pv.translateResult
+                if (pv.translateBusy || result.isBlank() || result.startsWith("خطا")) return
+                if (translateFromSelection) {
+                    ic.commitText(result, 1)
+                } else if (action == "replace") {
+                    ic.deleteSurroundingText(translateSrc.length, 0)
+                    ic.commitText(result, 1)
+                } else {
+                    ic.commitText(result, 1)
+                }
+                showKeyboard()
+            }
+        }
+    }
+
     // ------------------------------------------------------------ clipboard
 
     private fun currentClipText(): String? = try {
@@ -809,8 +1091,27 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     }
                     return
                 }
-                KeyType.SPACE, KeyType.ENTER -> {
-                    exitSearch()
+                KeyType.SPACE -> {
+                    if (searchTargetGif) {
+                        searchQuery += " "
+                        updateSearchStrip()
+                    } else {
+                        exitSearch()
+                    }
+                    return
+                }
+                KeyType.ENTER -> {
+                    if (searchTargetGif) {
+                        val q = searchQuery.trim()
+                        exitSearch()
+                        if (q.isNotEmpty()) {
+                            showPanel(PanelMode.EMOJI)
+                            panelView?.openGifTab()
+                            searchGif(q)
+                        }
+                    } else {
+                        exitSearch()
+                    }
                     return
                 }
                 else -> Unit

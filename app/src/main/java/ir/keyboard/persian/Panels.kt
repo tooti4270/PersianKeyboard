@@ -11,10 +11,10 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import kotlin.math.min
 
-enum class PanelMode { EMOJI, CLIPBOARD, EDIT, CALC, DASHBOARD }
+enum class PanelMode { EMOJI, CLIPBOARD, EDIT, CALC, DASHBOARD, TRANSLATE }
 
 /** Actions of the toolbar strip shown above the keyboard. */
-enum class ToolbarAction { CLIPBOARD, EMOJI, EDIT, CALC, COPY, CUT, PASTE, CURSOR_LEFT, CURSOR_RIGHT, SETTINGS }
+enum class ToolbarAction { CLIPBOARD, EMOJI, EDIT, CALC, TRANSLATE, COPY, CUT, PASTE, CURSOR_LEFT, CURSOR_RIGHT, SETTINGS }
 
 /** The toolbar strip shown above the keyboard: clipboard, emoji, cursor keys, settings. */
 class ToolbarView(context: Context, private val theme: KbTheme) : View(context) {
@@ -28,6 +28,8 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
         set(v) { field = v; invalidate() }
     var showCalc: Boolean = false
         set(v) { field = v; invalidate() }
+    var showTranslate: Boolean = false
+        set(v) { field = v; invalidate() }
 
     private fun slots(): List<Pair<String, ToolbarAction>> {
         val list = mutableListOf(
@@ -36,6 +38,7 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
         )
         if (showEdit) list += "✎" to ToolbarAction.EDIT
         if (showCalc) list += "🧮" to ToolbarAction.CALC
+        if (showTranslate) list += "ترجمه" to ToolbarAction.TRANSLATE
         list += "‹" to ToolbarAction.CURSOR_LEFT
         list += "›" to ToolbarAction.CURSOR_RIGHT
         list += "⚙" to ToolbarAction.SETTINGS
@@ -267,6 +270,38 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     var emojiRecents: List<String> = emptyList()
 
     var showKaomojiTab: Boolean = false
+    var showGifTab: Boolean = false
+    var onGifTabShown: (() -> Unit)? = null
+    var onGifTap: ((Int) -> Unit)? = null
+
+    /** Downloaded GIF preview bitmaps (null = still loading). */
+    var gifThumbs: List<android.graphics.Bitmap?> = emptyList()
+        set(v) { field = v; invalidate() }
+
+    /** Status/instruction text shown in the GIF tab while it has no results. */
+    var gifMessage: String? = null
+        set(v) { field = v; invalidate() }
+
+    fun gifTabActive(): Boolean = mode == PanelMode.EMOJI && isGifTab
+
+    /** Jump straight to the GIF tab (used after a GIF search). */
+    fun openGifTab() {
+        if (!showGifTab) return
+        tab = gifTabIndex
+        emojiScrollY = 0f
+        invalidate()
+    }
+
+    // translate panel state
+    var translateSource: String = ""
+        set(v) { field = v; invalidate() }
+    var translateResult: String = ""
+        set(v) { field = v; invalidate() }
+    var translateDirText: String = "فارسی ← انگلیسی"
+        set(v) { field = v; invalidate() }
+    var translateBusy: Boolean = false
+        set(v) { field = v; invalidate() }
+    var onTranslateAction: ((String) -> Unit)? = null
     var showSkinTones: Boolean = false
     var showSearchButton: Boolean = false
     var incognitoNote: Boolean = false
@@ -326,8 +361,16 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     }
 
     private fun emojiContentH(): Float {
-        val count = if (isKaomojiTab) EmojiData.KAOMOJI.size else currentEmojis().size
-        val cols = if (isKaomojiTab) 2 else 8
+        val count = when {
+            isGifTab -> gifThumbs.size
+            isKaomojiTab -> EmojiData.KAOMOJI.size
+            else -> currentEmojis().size
+        }
+        val cols = when {
+            isGifTab -> 4
+            isKaomojiTab -> 2
+            else -> 8
+        }
         return ((count + cols - 1) / cols) * cellH
     }
 
@@ -389,6 +432,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
             PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
             PanelMode.DASHBOARD -> headerH + dp(288f) + pagerH + bottomBarH
+            PanelMode.TRANSLATE -> headerH + dp(176f) + bottomBarH
         }
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
     }
@@ -400,7 +444,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private val kaomojiTabIndex get() = EmojiData.CATEGORIES.size + 1
     private val isKaomojiTab get() = showKaomojiTab && tab == kaomojiTabIndex
-    private val totalTabs get() = EmojiData.CATEGORIES.size + 1 + if (showKaomojiTab) 1 else 0
+    private val gifTabIndex get() = EmojiData.CATEGORIES.size + 1 + if (showKaomojiTab) 1 else 0
+    private val isGifTab get() = showGifTab && tab == gifTabIndex
+    private val totalTabs get() = EmojiData.CATEGORIES.size + 1 +
+        (if (showKaomojiTab) 1 else 0) + (if (showGifTab) 1 else 0)
 
     private fun pageCount(): Int {
         if (isKaomojiTab) return maxOf(1, (EmojiData.KAOMOJI.size + 9) / 10)
@@ -446,6 +493,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.EDIT -> drawEdit(canvas)
             PanelMode.CALC -> drawCalc(canvas)
             PanelMode.DASHBOARD -> drawDashboard(canvas)
+            PanelMode.TRANSLATE -> drawTranslate(canvas)
         }
         drawBottomBar(canvas)
     }
@@ -493,7 +541,132 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         paint.textAlign = Paint.Align.LEFT
     }
 
+    private fun drawGif(canvas: Canvas) {
+        drawTabs(canvas)
+        val top = headerH
+        val viewH = cellH * 5
+        if (gifThumbs.isEmpty()) {
+            paint.textAlign = Paint.Align.CENTER
+            paint.color = theme.hint
+            paint.textSize = dp(14f)
+            val lines = (gifMessage ?: "…").split("\n")
+            lines.forEachIndexed { i, line ->
+                canvas.drawText(line, width / 2f, top + dp(52f) + i * dp(24f), paint)
+            }
+            paint.textAlign = Paint.Align.LEFT
+            return
+        }
+        val cols = 4
+        val cellW = width / cols.toFloat()
+        canvas.save()
+        canvas.clipRect(0f, top, width.toFloat(), top + viewH)
+        val firstRow = (emojiScrollY / cellH).toInt()
+        val rowsVisible = 6
+        for (r in firstRow until firstRow + rowsVisible) {
+            for (c in 0 until cols) {
+                val idx = r * cols + c
+                if (idx >= gifThumbs.size) break
+                val x0 = c * cellW + dp(3f)
+                val y0 = top + r * cellH - emojiScrollY + dp(3f)
+                val x1 = (c + 1) * cellW - dp(3f)
+                val y1 = top + (r + 1) * cellH - emojiScrollY - dp(3f)
+                val bmp = gifThumbs[idx]
+                if (bmp != null && !bmp.isRecycled) {
+                    val scale = maxOf((x1 - x0) / bmp.width, (y1 - y0) / bmp.height)
+                    val dw = bmp.width * scale
+                    val dh = bmp.height * scale
+                    val dx = x0 + (x1 - x0 - dw) / 2f
+                    val dy = y0 + (y1 - y0 - dh) / 2f
+                    canvas.save()
+                    canvas.clipRect(x0, y0, x1, y1)
+                    canvas.drawBitmap(bmp, dx, dy, paint)
+                    canvas.restore()
+                    paint.color = theme.key
+                    canvas.drawRoundRect(x0, y1 - dp(16f), x0 + dp(30f), y1, dp(4f), dp(4f), paint)
+                    paint.color = theme.text
+                    paint.textSize = dp(9f)
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText("GIF", x0 + dp(15f), y1 - dp(4f), paint)
+                    paint.textAlign = Paint.Align.LEFT
+                } else {
+                    paint.color = theme.key
+                    canvas.drawRoundRect(x0, y0, x1, y1, dp(8f), dp(8f), paint)
+                    paint.color = theme.hint
+                    paint.textSize = dp(12f)
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText("…", (x0 + x1) / 2f, (y0 + y1) / 2f + dp(4f), paint)
+                    paint.textAlign = Paint.Align.LEFT
+                }
+            }
+        }
+        canvas.restore()
+        if (maxEmojiScroll() > 0f) {
+            val trackH = viewH
+            val thumbH = maxOf(dp(24f), trackH * viewH / emojiContentH())
+            val y = top + (emojiScrollY / maxEmojiScroll()) * (trackH - thumbH)
+            paint.color = theme.hint
+            paint.alpha = 110
+            canvas.drawRoundRect(width - dp(5f), y, width - dp(2f), y + thumbH, dp(2f), dp(2f), paint)
+            paint.alpha = 255
+        }
+    }
+
+    private fun drawTranslate(canvas: Canvas) {
+        drawHeaderBackTitle(canvas, "ترجمه")
+        val pad = dp(14f)
+        val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
+        tp.color = theme.hint
+        tp.textSize = dp(12f)
+        canvas.drawText("متن:", width - pad, headerH + dp(18f), tp)
+        tp.color = theme.text
+        tp.textSize = dp(15f)
+        val srcLayout = android.text.StaticLayout.Builder
+            .obtain(translateSource, 0, translateSource.length, tp, (width - 2 * pad).toInt())
+            .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(3)
+            .build()
+        canvas.save()
+        canvas.translate(pad, headerH + dp(24f))
+        srcLayout.draw(canvas)
+        canvas.restore()
+        val resultTop = headerH + dp(24f) + srcLayout.height + dp(16f)
+        tp.color = theme.hint
+        tp.textSize = dp(12f)
+        canvas.drawText("ترجمه ($translateDirText):", width - pad, resultTop, tp)
+        tp.color = theme.text
+        tp.textSize = dp(15f)
+        val shown = if (translateBusy) "… در حال ترجمه" else translateResult
+        val resLayout = android.text.StaticLayout.Builder
+            .obtain(shown, 0, shown.length, tp, (width - 2 * pad).toInt())
+            .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(3)
+            .build()
+        canvas.save()
+        canvas.translate(pad, resultTop + dp(6f))
+        resLayout.draw(canvas)
+        canvas.restore()
+        // action buttons row just above the bottom bar
+        val btnH = dp(44f)
+        val btnTop = height - bottomBarH - btnH - dp(6f)
+        val labels = listOf("جایگزینی", "درج", translateDirText)
+        val third = width / 3f
+        paint.textAlign = Paint.Align.CENTER
+        for (i in labels.indices) {
+            paint.color = theme.key
+            rect.set(third * i + dp(5f), btnTop, third * (i + 1) - dp(5f), btnTop + btnH)
+            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+            paint.color = theme.text
+            paint.textSize = dp(13f)
+            canvas.drawText(labels[i], third * i + third / 2f, btnTop + btnH / 2f + dp(5f), paint)
+        }
+        paint.textAlign = Paint.Align.LEFT
+    }
+
     private fun drawEmoji(canvas: Canvas) {
+        if (isGifTab) {
+            drawGif(canvas)
+            return
+        }
         val tb = toneBase
         if (tb != null) {
             drawToneBar(canvas, tb)
@@ -569,6 +742,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             val glyph = when {
                 t == 0 -> "🕘"
                 showKaomojiTab && t == kaomojiTabIndex -> "(ツ)"
+                showGifTab && t == gifTabIndex -> "GIF"
                 else -> EmojiData.CATEGORIES[t - 1].tabGlyph
             }
             if (t == tab) {
@@ -1001,7 +1175,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     // ------------------------------------------------------------- touch
 
     private fun emojiCellAt(x: Float, y: Float): String? {
-        if (y < headerH || isKaomojiTab) return null
+        if (y < headerH || isKaomojiTab || isGifTab) return null
         if (y >= headerH + cellH * 5) return null
         val cols = 8
         val cellW = width / cols.toFloat()
@@ -1142,6 +1316,14 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun handleEmojiGridTap(x: Float, y: Float) {
         if (y < headerH || y >= headerH + cellH * 5) return
         val r = ((y - headerH + emojiScrollY) / cellH).toInt()
+        if (isGifTab) {
+            val cols = 4
+            val cellW = width / cols.toFloat()
+            val c = (x / cellW).toInt().coerceIn(0, cols - 1)
+            val idx = r * cols + c
+            if (idx in gifThumbs.indices) onGifTap?.invoke(idx)
+            return
+        }
         if (isKaomojiTab) {
             val cols = 2
             val cellW = width / cols.toFloat()
@@ -1212,6 +1394,19 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             }
             return
         }
+        // translate panel action buttons (bottom-bar taps fall through to بازگشت)
+        if (mode == PanelMode.TRANSLATE && y < height - bottomBarH) {
+            val btnH = dp(44f)
+            val btnTop = height - bottomBarH - btnH - dp(6f)
+            if (y >= btnTop) {
+                when ((x / (width / 3f)).toInt().coerceIn(0, 2)) {
+                    0 -> onTranslateAction?.invoke("replace")
+                    1 -> onTranslateAction?.invoke("insert")
+                    2 -> onTranslateAction?.invoke("swap")
+                }
+            }
+            return
+        }
         // bottom bar: back to the keyboard (right) / emoji search (left)
         if (y >= height - bottomBarH) {
             if (x > width - dp(170f)) {
@@ -1232,6 +1427,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     emojiScrollY = 0f
                     stopFling()
                     invalidate()
+                    if (isGifTab) onGifTabShown?.invoke()
                 }
             } else if (mode == PanelMode.CLIPBOARD && x > width - dp(170f)) {
                 onClearHistory?.invoke()

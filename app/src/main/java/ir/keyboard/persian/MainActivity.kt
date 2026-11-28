@@ -58,6 +58,26 @@ class MainActivity : Activity() {
         KeySounds.ensure(this)
         prefs = Prefs(this)
         density = resources.displayMetrics.density
+        val km = getSystemService(KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        if (prefs.appLock && km?.isKeyguardSecure == true &&
+            System.currentTimeMillis() > prefs.unlockedUntil
+        ) {
+            setContentView(TextView(this).apply {
+                text = "🔒 در حال باز کردن قفل…"
+                textSize = 16f
+                setTextColor(colText)
+                setBackgroundColor(colBg)
+                setPadding(dp(24), dp(48), dp(24), dp(24))
+            })
+            val intent = km.createConfirmDeviceCredentialIntent(
+                "کیبورد فارسی", "برای ورود، قفل گوشی را باز کن",
+            )
+            if (intent != null) {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, 61)
+                return
+            }
+        }
         showHome()
         if (prefs.autoUpdateCheck) checkUpdate()
     }
@@ -286,6 +306,53 @@ class MainActivity : Activity() {
             addView(switchRow("شکلک‌های متنی", "تب کائوموجی کنار ایموجی‌ها", prefs.kaomoji) { prefs.kaomoji = it })
             addView(divider())
             addView(switchRow("ماشین‌حساب", "ماشین‌حساب در پنل ویرایش", prefs.calculator) { prefs.calculator = it })
+            addView(divider())
+            addView(switchRow("پنل GIF", "تب GIF کنار ایموجی‌ها (جستجو و ارسال GIF؛ کلید رایگان Tenor می‌خواهد — پایین صفحه)", prefs.gifPanel) { prefs.gifPanel = it })
+        })
+
+        root.addView(section("ابزار ترجمه"))
+        root.addView(card().apply {
+            addView(switchRow("دکمهٔ ترجمه", "در نوار ابزار: متن انتخاب‌شده یا جملهٔ آخر را ترجمه می‌کند و می‌توانی جایگزینش کنی (اینترنت لازم دارد)", prefs.translateTool) { prefs.translateTool = it })
+        })
+
+        root.addView(section("امنیت و پشتیبان‌گیری"))
+        root.addView(card().apply {
+            addView(switchRow("قفل برنامه و کلیپ‌بورد", "باز کردن برنامه و پنل کلیپ‌بورد با قفل گوشی (اثر انگشت/پین)", prefs.appLock) { prefs.appLock = it })
+            addView(divider())
+            addView(row().apply {
+                addView(actionButton("ذخیرهٔ پشتیبان") { startBackupExport() })
+                addView(actionButton("بازیابی پشتیبان") { startBackupImport() })
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "پشتیبان شامل همهٔ تنظیمات، تم، میانبرها و تاریخچهٔ کلیپ‌بورد است؛ در یک فایل JSON ذخیره می‌شود."
+                textSize = 12f
+                setTextColor(colSub)
+                setPadding(0, dp(8), 0, 0)
+            })
+        })
+
+        root.addView(section("کلید GIF (Tenor)"))
+        root.addView(card().apply {
+            val keyInput = EditText(this@MainActivity).apply {
+                setText(prefs.gifKey)
+                hint = "API Key"
+                textSize = 14f
+                setTextColor(colText)
+                isSingleLine = true
+            }
+            addView(keyInput)
+            addView(row().apply {
+                addView(actionButton("ذخیرهٔ کلید") {
+                    prefs.gifKey = keyInput.text.toString().trim()
+                    Toast.makeText(this@MainActivity, "کلید ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                })
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "رایگان است: در console.cloud.google.com یک پروژه بساز، Tenor API را فعال کن و از بخش Credentials یک API Key بگیر و اینجا بگذار."
+                textSize = 12f
+                setTextColor(colSub)
+                setPadding(0, dp(8), 0, 0)
+            })
         })
 
         root.addView(section("میانبرهای متنی"))
@@ -436,8 +503,72 @@ class MainActivity : Activity() {
         startActivityForResult(intent, requestCode)
     }
 
+    private fun startBackupExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "persiankb-backup.json")
+        }
+        startActivityForResult(intent, 51)
+    }
+
+    private fun startBackupImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        startActivityForResult(intent, 52)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 61) {
+            if (resultCode == RESULT_OK) {
+                prefs.unlockedUntil = System.currentTimeMillis() + 5 * 60_000L
+                showHome()
+                if (prefs.autoUpdateCheck) checkUpdate()
+            } else {
+                finish()
+            }
+            return
+        }
+        if (requestCode == 51 && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                try {
+                    val json = org.json.JSONObject(prefs.exportAll()).toString()
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                    Toast.makeText(this, "پشتیبان ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "خطا در ذخیرهٔ پشتیبان", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        if (requestCode == 52 && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                try {
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                    val json = org.json.JSONObject(text)
+                    val map = mutableMapOf<String, Any?>()
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        when (val v = json.get(k)) {
+                            is Boolean, is Int, is Long, is String -> map[k] = v
+                            is Double -> map[k] = if (v % 1.0 == 0.0) v.toLong() else v
+                        }
+                    }
+                    prefs.importAll(map)
+                    Toast.makeText(this, "پشتیبان بازیابی شد ✓", Toast.LENGTH_SHORT).show()
+                    showSettings()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "فایل پشتیبان خوانا نیست", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         if ((requestCode == 41 || requestCode == 42) && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) {

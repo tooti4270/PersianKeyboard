@@ -275,6 +275,24 @@ class Prefs(context: Context) {
         get() = sp.getLong("unlocked_until", 0L)
         set(v) = sp.edit().putLong("unlocked_until", v).apply()
 
+    /** All stored values, for the backup file. */
+    fun exportAll(): Map<String, Any?> = HashMap(sp.all)
+
+    /** Restore values written by exportAll (unknown types are skipped). */
+    fun importAll(values: Map<String, Any?>) {
+        val e = sp.edit()
+        for ((k, v) in values) {
+            when (v) {
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is Float -> e.putFloat(k, v)
+                is String -> e.putString(k, v)
+            }
+        }
+        e.apply()
+    }
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")
