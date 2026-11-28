@@ -542,7 +542,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         when (key.type) {
             KeyType.CHAR -> {
                 // double-tap: ص then ص again quickly becomes ض
-                if (!useAlt && !symbols && shift == ShiftState.OFF && key.alt != null) {
+                if (prefs.doubleTapAlt && !useAlt && !symbols && shift == ShiftState.OFF && key.alt != null) {
                     val now = SystemClock.uptimeMillis()
                     val prev = try {
                         ic.getTextBeforeCursor(1, 0)?.toString()

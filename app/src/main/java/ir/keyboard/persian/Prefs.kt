@@ -136,6 +136,11 @@ class Prefs(context: Context) {
         get() = bool("f_glide")
         set(v) = boolSet("f_glide", v)
 
+    /** دوضربه روی یک حرف، جفتش را تایپ می‌کند (ص ص ← ض) — پیش‌فرض روشن */
+    var doubleTapAlt: Boolean
+        get() = bool("double_tap_alt", true)
+        set(v) = boolSet("double_tap_alt", v)
+
     /** "right" or "left" — which side the one-handed keyboard sticks to */
     var oneHandedSide: String
         get() = sp.getString("one_handed_side", "right") ?: "right"
