@@ -170,6 +170,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             if (!prefs.incognito && !sessionPrivate) {
                 prefs.emojiRecents = (listOf(emoji) + prefs.emojiRecents.filter { it != emoji }).take(40)
                 pv.emojiRecents = prefs.emojiRecents
+                bumpEmojiCount(emoji)
             }
         }
         pv.onPinToggle = { item ->
@@ -378,6 +379,23 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             prefs.emojiFavorites =
                 if (e in favs) favs.filter { it != e } else (favs + e).takeLast(60)
             pv.emojiFavorites = prefs.emojiFavorites
+        }
+        pv.emojiCounts = emojiCounts()
+        pv.onRecentRemove = { e ->
+            prefs.emojiRecents = prefs.emojiRecents.filter { it != e }
+            emojiCounts().remove(e)
+            saveEmojiCounts()
+            pv.emojiRecents = prefs.emojiRecents
+            pv.emojiCounts = emojiCounts()
+            pv.removeFromRecentsShown(e)
+        }
+        pv.onRecentsClear = {
+            prefs.emojiRecents = emptyList()
+            emojiCounts().clear()
+            saveEmojiCounts()
+            pv.emojiRecents = emptyList()
+            pv.emojiCounts = emojiCounts()
+            pv.clearRecentsShown()
         }
         chipView?.visibility = View.GONE
         if (mode == PanelMode.CLIPBOARD) {
@@ -1255,6 +1273,45 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 showKeyboard()
             }
         }
+    }
+
+    // ------------------------------------------------------------ emoji usage counts
+
+    private var emojiCountsCache: MutableMap<String, Int>? = null
+
+    /** How often each emoji was used — Recents lead with the most-used. */
+    private fun emojiCounts(): MutableMap<String, Int> {
+        emojiCountsCache?.let { return it }
+        val map = mutableMapOf<String, Int>()
+        val raw = prefs.emojiCountsRaw
+        if (raw.isNotEmpty()) {
+            for (part in raw.split('\u0001')) {
+                val sep = part.lastIndexOf('\u0002')
+                if (sep > 0) {
+                    val n = part.substring(sep + 1).toIntOrNull()
+                    if (n != null) map[part.substring(0, sep)] = n
+                }
+            }
+        }
+        emojiCountsCache = map
+        return map
+    }
+
+    private fun saveEmojiCounts() {
+        prefs.emojiCountsRaw = emojiCounts().entries
+            .joinToString("\u0001") { "${it.key}\u0002${it.value}" }
+    }
+
+    private fun bumpEmojiCount(e: String) {
+        val map = emojiCounts()
+        map[e] = (map[e] ?: 0) + 1
+        if (map.size > 200) {
+            val keep = map.entries.sortedByDescending { it.value }.take(160)
+            map.clear()
+            keep.forEach { map[it.key] = it.value }
+        }
+        saveEmojiCounts()
+        panelView?.emojiCounts = map
     }
 
     // ------------------------------------------------------------ clipboard

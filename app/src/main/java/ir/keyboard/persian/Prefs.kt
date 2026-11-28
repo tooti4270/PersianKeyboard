@@ -38,6 +38,11 @@ class Prefs(context: Context) {
             ?: emptyList()
         set(value) = sp.edit().putString("emoji_recents", value.joinToString("\u0001")).apply()
 
+    /** Emoji usage counts: "emoji\u0002N" entries joined with \u0001. */
+    var emojiCountsRaw: String
+        get() = sp.getString("emoji_counts", "") ?: ""
+        set(v) = sp.edit().putString("emoji_counts", v).apply()
+
     /** Emojis he pinned as favorites (long-press in the emoji panel). */
     var emojiFavorites: List<String>
         get() = sp.getString("emoji_favorites", "")
@@ -341,7 +346,7 @@ class Prefs(context: Context) {
     )
     private val STRING_KEYS = setOf(
         "theme", "lang", "clip_history", "clip_pinned", "emoji_recents",
-        "emoji_favorites",
+        "emoji_favorites", "emoji_counts",
         "one_handed_side", "custom_bg_image", "custom_key_image",
         "key_sound_pack", "key_font", "gif_key", "pending_whatsnew",
         "key_shape", "shortcuts", "learned_words",

@@ -284,8 +284,32 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             field = v
             // Outside the emoji panel the shown grid stays in sync; while
             // the panel is open it must NOT follow these updates (below).
-            if (mode != PanelMode.EMOJI) recentsShown = v
+            if (mode != PanelMode.EMOJI) freezeRecents()
         }
+
+    /** Usage counts per emoji — Recents lead with his most-used. */
+    var emojiCounts: Map<String, Int> = emptyMap()
+    var onRecentRemove: ((String) -> Unit)? = null
+    var onRecentsClear: (() -> Unit)? = null
+
+    /**
+     * Snapshot the Recents grid: most-used first (ties keep MRU order, and
+     * the sort is stable), so his top emojis hold their positions instead
+     * of reshuffling after every tap.
+     */
+    private fun freezeRecents() {
+        recentsShown = emojiRecents.sortedByDescending { emojiCounts[it] ?: 0 }
+    }
+
+    fun removeFromRecentsShown(e: String) {
+        recentsShown = recentsShown.filter { it != e }
+        invalidate()
+    }
+
+    fun clearRecentsShown() {
+        recentsShown = emptyList()
+        invalidate()
+    }
 
     /**
      * The Recents grid as actually drawn and hit-tested. It is a snapshot,
@@ -366,10 +390,18 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private var toneBase: String? = null
     private var toneFired = false
     private var favFired = false
+    private var recentActionBase: String? = null
+    private var recentActionFired = false
     private var downCellEmoji: String? = null
     private val toneRunnable = Runnable {
         val e = downCellEmoji ?: return@Runnable
-        if (showSkinTones && e in EmojiData.TONEABLE) {
+        if (tab == 0 && !(showSkinTones && e in EmojiData.TONEABLE)) {
+            // in Recents, a long-press manages the entry instead
+            // (favorite / remove / clear-all bar in the header)
+            recentActionBase = e
+            recentActionFired = true
+            invalidate()
+        } else if (showSkinTones && e in EmojiData.TONEABLE) {
             toneBase = e
             toneFired = true
             invalidate()
@@ -473,7 +505,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     fun showMode(m: PanelMode) {
         mode = m
-        recentsShown = emojiRecents // freeze the Recents order for this visit
+        freezeRecents() // freeze the Recents order for this visit
         // the kaomoji/GIF tabs move or vanish with their toggles; a stale
         // index past the end crashed currentEmojis() (CATEGORIES[tab - 1])
         val maxTab = when {
@@ -486,6 +518,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         clipPage = 0
         actionItem = null
         previewItem = null
+        recentActionBase = null
+        recentActionFired = false
         toneBase = null
         emojiScrollY = 0f
         stopFling()
@@ -752,6 +786,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val tb = toneBase
         if (tb != null) {
             drawToneBar(canvas, tb)
+        } else if (recentActionBase != null) {
+            drawRecentActionBar(canvas)
         } else {
             drawTabs(canvas)
         }
@@ -826,7 +862,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         }
         // press preview: a big look at the emoji under his finger
         val held = downCellEmoji
-        if (held != null && toneBase == null && !scrollMoved) {
+        if (held != null && toneBase == null && recentActionBase == null && !scrollMoved) {
             val bw = dp(84f)
             val left = (width - bw) / 2f
             val topP = headerH + dp(6f)
@@ -902,6 +938,23 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             paint.textSize = dp(24f)
             val baseline = headerH / 2f - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(v, w * i + w / 2f, baseline, paint)
+        }
+        paint.textAlign = Paint.Align.LEFT
+    }
+
+    /** Header bar for managing a Recents entry: favorite / remove / clear all / cancel. */
+    private fun drawRecentActionBar(canvas: Canvas) {
+        val labels = listOf("⭐ موردعلاقه", "🗑 حذف", "🧹 پاک‌کردن همه", "✖")
+        val w = width / labels.size.toFloat()
+        paint.textAlign = Paint.Align.CENTER
+        labels.forEachIndexed { i, label ->
+            paint.color = theme.key
+            rect.set(w * i + dp(4f), dp(6f), w * (i + 1) - dp(4f), headerH - dp(6f))
+            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+            paint.color = theme.text
+            paint.textSize = dp(12.5f)
+            val baseline = headerH / 2f - (paint.descent() + paint.ascent()) / 2f
+            canvas.drawText(label, w * i + w / 2f, baseline, paint)
         }
         paint.textAlign = Paint.Align.LEFT
     }
@@ -1439,6 +1492,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 toneBase = null
                 toneFired = false
                 favFired = false
+                recentActionBase = null
+                recentActionFired = false
                 downCellEmoji = null
                 pendingItem = null
                 scrollMoved = false
@@ -1478,6 +1533,29 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                         onEmoji?.invoke(variants[idx])
                     }
                     invalidate()
+                    performClick()
+                    return true
+                }
+                if (mode == PanelMode.EMOJI && recentActionBase != null) {
+                    val base = recentActionBase
+                    recentActionBase = null
+                    recentActionFired = false
+                    downCellEmoji = null
+                    if (e.y < headerH && base != null) {
+                        when ((e.x / (width / 4f)).toInt().coerceIn(0, 3)) {
+                            0 -> onFavoriteToggle?.invoke(base)
+                            1 -> onRecentRemove?.invoke(base)
+                            2 -> onRecentsClear?.invoke()
+                            else -> Unit
+                        }
+                    }
+                    invalidate()
+                    performClick()
+                    return true
+                }
+                if (mode == PanelMode.EMOJI && recentActionFired) {
+                    recentActionFired = false
+                    downCellEmoji = null
                     performClick()
                     return true
                 }
@@ -1639,7 +1717,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val t = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
                 if (t != tab) {
                     tab = t
-                    if (t == 0) recentsShown = emojiRecents // re-entering Recents: refresh the snapshot
+                    if (t == 0) freezeRecents() // re-entering Recents: refresh the snapshot
                     page = 0
                     emojiScrollY = 0f
                     stopFling()
