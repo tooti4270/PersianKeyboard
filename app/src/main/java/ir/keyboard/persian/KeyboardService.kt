@@ -22,6 +22,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var panelView: PanelView? = null
     private var chipView: ChipView? = null
     private var stripView: StripView? = null
+
+    /** True while the strip shows emoji-for-word suggestions: tapping one
+     *  must replace the typed word, not be appended after it. */
+    private var stripReplacesWord = false
     private var bottomSpacer: View? = null
     private var rootView: LinearLayout? = null
     private var builtTheme: KbTheme? = null
@@ -100,7 +104,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val strip = StripView(this, theme)
         strip.visibility = View.GONE
         strip.onItem = { item ->
-            currentInputConnection?.commitText(item, 1)
+            val ic = currentInputConnection
+            if (ic != null) {
+                if (!searchMode && stripReplacesWord) {
+                    val w = currentWord()
+                    if (w.isNotEmpty()) ic.deleteSurroundingText(w.length, 0)
+                }
+                ic.commitText(item, 1)
+            }
             resetTap()
             if (!searchMode) strip.visibility = View.GONE
         }
@@ -706,6 +717,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun updateSearchStrip() {
+        stripReplacesWord = false
         if (searchTargetGif) {
             stripView?.items = emptyList()
             stripView?.hintText = if (searchQuery.isEmpty()) {
@@ -746,10 +758,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         val matches = EmojiData.KEYWORDS[currentWord()]
         if (matches != null) {
+            stripReplacesWord = true
             strip.items = matches
             strip.hintText = ""
             strip.visibility = View.VISIBLE
         } else {
+            stripReplacesWord = false
             strip.visibility = View.GONE
         }
     }
