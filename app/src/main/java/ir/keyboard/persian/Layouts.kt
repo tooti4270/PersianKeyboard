@@ -60,7 +60,8 @@ object Layouts {
     )
 
     val persian: List<Row> = listOf(
-        digits("۱۲۳۴۵۶۷۸۹۰"),
+        // Ali: the top number row is ENGLISH digits even in Persian mode
+        digits("1234567890"),
         Row(
             listOf(
                 k("ص", "ض"), k("ث"), k("ق"), k("ف"), k("ع", "غ"),
@@ -111,7 +112,7 @@ object Layouts {
     fun symbols(lang: Lang): List<Row> {
         val fa = lang == Lang.FA
         return listOf(
-            digits(if (fa) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"),
+            digits("1234567890"),
             Row(chars("@#\$_&-+()/")),
             Row(chars("*\"':;!~=%")),
             Row(chars(if (fa) "`|<>[]{}؟" else "`|<>[]{}?") + back()),
