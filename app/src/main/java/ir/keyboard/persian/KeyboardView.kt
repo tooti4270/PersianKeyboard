@@ -1,0 +1,369 @@
+package ir.keyboard.persian
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+
+enum class ShiftState { OFF, ONCE, LOCK }
+
+/** Draws the keyboard on a Canvas in the style of the design (rounded keys, small corner hints). */
+@SuppressLint("ViewConstructor")
+class KeyboardView(context: Context) : View(context) {
+
+    interface Listener {
+        fun onKey(key: Key, useAlt: Boolean)
+    }
+
+    var listener: Listener? = null
+
+    private var rows: List<Row> = emptyList()
+    private var theme: KbTheme = KbTheme.LIGHT
+    private var lang: Lang = Lang.FA
+    private var symbols = false
+    private var shiftState = ShiftState.OFF
+    private var labelTypeface: Typeface = Typeface.DEFAULT
+
+    private class KeyBox(val key: Key, val rect: RectF)
+
+    private val boxes = mutableListOf<KeyBox>()
+
+    // ---- sizes (scaled from the 1080 px design) ----
+    private val padH = dp(6f)
+    private val padTop = dp(8f)
+    private val padBottom = dp(10f)
+    private val gap = dp(4f)
+    private val rowGap = dp(6f)
+    private val keyH = dp(50f)
+    private val shortKeyH = dp(40f)
+    private val radius = dp(9f)
+    private val shadowDy = dp(1.2f)
+    private var bottomInset = 0
+
+    // ---- paints ----
+    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f // in 24-unit icon space
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val tmpRect = RectF()
+
+    // ---- icons, drawn in a 24x24 box ----
+    private val shiftPath = Path().apply {
+        moveTo(12f, 4f); lineTo(4f, 13f); lineTo(8.5f, 13f); lineTo(8.5f, 20f)
+        lineTo(15.5f, 20f); lineTo(15.5f, 13f); lineTo(20f, 13f); close()
+    }
+    private val backPath = Path().apply {
+        moveTo(9f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(9f, 19f); lineTo(3f, 12f); close()
+        moveTo(12f, 9f); lineTo(17f, 15f)
+        moveTo(17f, 9f); lineTo(12f, 15f)
+    }
+    private val enterPath = Path().apply {
+        moveTo(20f, 5f); lineTo(20f, 12f); quadTo(20f, 15f, 17f, 15f); lineTo(5f, 15f)
+        moveTo(9f, 11f); lineTo(5f, 15f); lineTo(9f, 19f)
+    }
+    private val langPath = Path().apply {
+        moveTo(12f, 4f); lineTo(12f, 20f)
+        moveTo(4f, 8f); lineTo(8f, 12f); lineTo(4f, 16f)
+        moveTo(20f, 8f); lineTo(16f, 12f); lineTo(20f, 16f)
+    }
+
+    // ---- touch state ----
+    private val handler = Handler(Looper.getMainLooper())
+    private var activeBox: KeyBox? = null
+    private var activePointerId = -1
+    private var consumed = false
+
+    private val longPress = Runnable {
+        val box = activeBox ?: return@Runnable
+        if (box.key.alt != null) {
+            consumed = true
+            haptic()
+            listener?.onKey(box.key, true)
+        }
+    }
+
+    private val repeatDelete = object : Runnable {
+        override fun run() {
+            val box = activeBox ?: return
+            if (box.key.type != KeyType.BACK) return
+            listener?.onKey(box.key, false)
+            handler.postDelayed(this, 50)
+        }
+    }
+
+    fun setState(
+        rows: List<Row>,
+        theme: KbTheme,
+        lang: Lang,
+        symbols: Boolean,
+        shiftState: ShiftState,
+        typeface: Typeface,
+    ) {
+        val layoutChanged = this.rows !== rows
+        this.rows = rows
+        this.theme = theme
+        this.lang = lang
+        this.symbols = symbols
+        this.shiftState = shiftState
+        this.labelTypeface = typeface
+        if (layoutChanged) {
+            requestLayout()
+            layoutKeys()
+        }
+        invalidate()
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    private fun rowHeight(row: Row) = if (row.short) shortKeyH else keyH
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        var height = padTop + padBottom + bottomInset
+        rows.forEachIndexed { i, row ->
+            height += rowHeight(row)
+            if (i > 0) height += rowGap
+        }
+        setMeasuredDimension(width, height.toInt())
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        layoutKeys()
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val bottom = if (Build.VERSION.SDK_INT >= 30) {
+            insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        } else 0
+        if (bottom != bottomInset) {
+            bottomInset = bottom
+            requestLayout()
+        }
+        return insets
+    }
+
+    private fun layoutKeys() {
+        boxes.clear()
+        if (width == 0) return
+        var y = padTop
+        rows.forEachIndexed { i, row ->
+            if (i > 0) y += rowGap
+            val h = rowHeight(row)
+            val inset = width * row.inset
+            val available = width - 2 * padH - 2 * inset - gap * (row.keys.size - 1)
+            val unit = available / row.keys.sumOf { it.weight.toDouble() }.toFloat()
+            var x = padH + inset
+            for (key in row.keys) {
+                val w = unit * key.weight
+                boxes.add(KeyBox(key, RectF(x, y, x + w, y + h)))
+                x += w + gap
+            }
+            y += h
+        }
+    }
+
+    // ---------------------------------------------------------------- drawing
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(theme.background)
+        for (box in boxes) drawKey(canvas, box)
+    }
+
+    private fun drawKey(canvas: Canvas, box: KeyBox) {
+        val r = box.rect
+        val key = box.key
+
+        keyPaint.color = theme.shadow
+        tmpRect.set(r.left, r.top + shadowDy, r.right, r.bottom + shadowDy)
+        canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+
+        keyPaint.color = when {
+            box === activeBox -> theme.pressed
+            key.fn -> theme.fnKey
+            else -> theme.key
+        }
+        canvas.drawRoundRect(r, radius, radius, keyPaint)
+
+        when (key.type) {
+            KeyType.CHAR, KeyType.SYMBOLS -> drawLabel(canvas, box)
+            KeyType.SPACE -> drawSpace(canvas, box)
+            KeyType.SHIFT -> drawIcon(canvas, r, shiftPath, filled = shiftState != ShiftState.OFF)
+            KeyType.BACK -> drawIcon(canvas, r, backPath)
+            KeyType.ENTER -> drawIcon(canvas, r, enterPath)
+            KeyType.LANG -> drawIcon(canvas, r, langPath)
+        }
+    }
+
+    private fun shifted() = shiftState != ShiftState.OFF && !symbols
+
+    private fun displayLabel(key: Key): String {
+        if (key.type != KeyType.CHAR || !shifted()) return key.label
+        return if (lang == Lang.EN) key.label.uppercase() else key.alt ?: key.label
+    }
+
+    private fun drawLabel(canvas: Canvas, box: KeyBox) {
+        val key = box.key
+        val r = box.rect
+        textPaint.typeface = labelTypeface
+        textPaint.color = theme.text
+        textPaint.textSize = sp(
+            when (key.size) {
+                KeySize.NUMBER -> 17f
+                KeySize.SMALL -> 14f
+                KeySize.NORMAL -> if (lang == Lang.FA) 24f else 22f
+            }
+        )
+        val fm = textPaint.fontMetrics
+        val baseline = r.centerY() - (fm.ascent + fm.descent) / 2
+        canvas.drawText(displayLabel(key), r.centerX(), baseline, textPaint)
+
+        // small corner hint (long-press character)
+        val alt = key.alt
+        if (alt != null && key.type == KeyType.CHAR) {
+            val hint = if (shifted() && lang == Lang.FA) key.label else alt
+            hintPaint.typeface = labelTypeface
+            hintPaint.color = theme.hint
+            hintPaint.textSize = sp(10f)
+            canvas.drawText(hint, r.left + dp(5f), r.top + dp(13f), hintPaint)
+        }
+    }
+
+    private fun drawSpace(canvas: Canvas, box: KeyBox) {
+        val r = box.rect
+        textPaint.typeface = labelTypeface
+        textPaint.color = theme.hint
+        textPaint.textSize = sp(13f)
+        val fm = textPaint.fontMetrics
+        val baseline = r.centerY() - (fm.ascent + fm.descent) / 2
+        val label = box.key.label
+        val half = textPaint.measureText(label) / 2 + dp(14f)
+        // drawn separately so RTL text does not mirror the arrows
+        canvas.drawText(label, r.centerX(), baseline, textPaint)
+        canvas.drawText("‹", r.centerX() - half, baseline, textPaint)
+        canvas.drawText("›", r.centerX() + half, baseline, textPaint)
+    }
+
+    private fun drawIcon(canvas: Canvas, r: RectF, path: Path, filled: Boolean = false) {
+        val size = dp(22f)
+        iconPaint.color = theme.text
+        iconPaint.style = if (filled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
+        canvas.save()
+        canvas.translate(r.centerX() - size / 2, r.centerY() - size / 2)
+        canvas.scale(size / 24f, size / 24f)
+        canvas.drawPath(path, iconPaint)
+        if (path === shiftPath && shiftState == ShiftState.LOCK) {
+            iconPaint.style = Paint.Style.STROKE
+            canvas.drawLine(7f, 23f, 17f, 23f, iconPaint)
+        }
+        canvas.restore()
+    }
+
+    // ---------------------------------------------------------------- touch
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> press(e.getPointerId(0), e.x, e.y)
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // fast typing: a second finger lands before the first lifts
+                release(commit = true)
+                val i = e.actionIndex
+                press(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val i = e.findPointerIndex(activePointerId)
+                val current = activeBox
+                if (i >= 0 && current != null && !consumed && current.key.type != KeyType.BACK) {
+                    val box = findBox(e.getX(i), e.getY(i))
+                    if (box != null && box !== current && box.key.type != KeyType.BACK) {
+                        activeBox = box
+                        handler.removeCallbacks(longPress)
+                        handler.postDelayed(longPress, LONG_PRESS_MS)
+                        invalidate()
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (e.getPointerId(e.actionIndex) == activePointerId) release(commit = true)
+            }
+
+            MotionEvent.ACTION_UP -> release(commit = true)
+            MotionEvent.ACTION_CANCEL -> release(commit = false)
+        }
+        return true
+    }
+
+    private fun press(pointerId: Int, x: Float, y: Float) {
+        val box = findBox(x, y) ?: return
+        activeBox = box
+        activePointerId = pointerId
+        consumed = false
+        haptic()
+        if (box.key.type == KeyType.BACK) {
+            listener?.onKey(box.key, false)
+            consumed = true
+            handler.postDelayed(repeatDelete, LONG_PRESS_MS)
+        } else {
+            handler.postDelayed(longPress, LONG_PRESS_MS)
+        }
+        invalidate()
+    }
+
+    private fun release(commit: Boolean) {
+        handler.removeCallbacks(longPress)
+        handler.removeCallbacks(repeatDelete)
+        val box = activeBox
+        activeBox = null
+        activePointerId = -1
+        if (commit && box != null && !consumed) listener?.onKey(box.key, false)
+        consumed = false
+        invalidate()
+    }
+
+    private fun findBox(x: Float, y: Float): KeyBox? {
+        val hx = gap / 2
+        val hy = rowGap / 2
+        return boxes.firstOrNull {
+            x >= it.rect.left - hx && x <= it.rect.right + hx &&
+                y >= it.rect.top - hy && y <= it.rect.bottom + hy
+        }
+    }
+
+    private fun haptic() {
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        handler.removeCallbacksAndMessages(null)
+    }
+
+    private fun dp(v: Float) =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    private fun sp(v: Float) =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    companion object {
+        private const val LONG_PRESS_MS = 380L
+    }
+}

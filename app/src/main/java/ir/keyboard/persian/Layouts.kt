@@ -1,0 +1,112 @@
+package ir.keyboard.persian
+
+enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG }
+
+enum class KeySize { NORMAL, NUMBER, SMALL }
+
+data class Key(
+    val label: String,
+    val alt: String? = null,
+    val type: KeyType = KeyType.CHAR,
+    val weight: Float = 1f,
+    val size: KeySize = KeySize.NORMAL,
+    val fn: Boolean = type == KeyType.SHIFT || type == KeyType.BACK,
+)
+
+/** [inset] is a fraction of the keyboard width added on each side (e.g. the "asdf" row). */
+data class Row(
+    val keys: List<Key>,
+    val short: Boolean = false,
+    val inset: Float = 0f,
+)
+
+enum class Lang { FA, EN }
+
+object Layouts {
+
+    private fun k(label: String, alt: String? = null) = Key(label, alt)
+
+    private fun chars(s: String) = s.map { k(it.toString()) }
+
+    private fun digits(s: String) =
+        Row(s.map { Key(it.toString(), size = KeySize.NUMBER) }, short = true)
+
+    private fun shift() = Key("", type = KeyType.SHIFT, weight = 1.45f)
+
+    private fun back() = Key("", type = KeyType.BACK, weight = 1.45f)
+
+    private fun bottom(symbolsLabel: String, comma: String, spaceLabel: String) = Row(
+        listOf(
+            Key(symbolsLabel, type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true),
+            k(comma),
+            Key(spaceLabel, type = KeyType.SPACE, weight = 3.6f),
+            Key("", type = KeyType.LANG, fn = true),
+            k("."),
+            Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
+        )
+    )
+
+    val persian: List<Row> = listOf(
+        digits("۱۲۳۴۵۶۷۸۹۰"),
+        Row(
+            listOf(
+                k("ص", "ض"), k("ث"), k("ق"), k("ف"), k("ع", "غ"),
+                k("ه"), k("خ"), k("ح"), k("ج"), k("چ"),
+            )
+        ),
+        Row(
+            listOf(
+                k("ش"), k("س"), k("ی", "ئ"), k("ب"), k("ل"),
+                k("ا", "آ"), k("ت"), k("ن"), k("م"), k("پ"),
+            )
+        ),
+        Row(
+            listOf(
+                shift(), k("ط", "ظ"), k("ز", "ژ"), k("ر", "ز"), k("د", "ذ"),
+                k("و", "ؤ"), k("ک"), k("گ", "ٕ"), back(),
+            )
+        ),
+        bottom("!#1", "،", "فارسی"),
+    )
+
+    val english: List<Row> = listOf(
+        digits("1234567890"),
+        Row(
+            listOf(
+                k("q", "%"), k("w", "\\"), k("e", "|"), k("r", "="), k("t", "["),
+                k("y", "]"), k("u", "<"), k("i", ">"), k("o", "{"), k("p", "}"),
+            )
+        ),
+        Row(
+            listOf(
+                k("a", "@"), k("s", "#"), k("d", "$"), k("f", "_"), k("g", "&"),
+                k("h", "-"), k("j", "+"), k("k", "("), k("l", ")"),
+            ),
+            inset = 0.045f,
+        ),
+        Row(
+            listOf(
+                shift(), k("z", "*"), k("x", "\""), k("c", "'"), k("v", ":"),
+                k("b", ";"), k("n", "!"), k("m", "?"), back(),
+            )
+        ),
+        bottom("!#1", ",", "English"),
+    )
+
+    fun symbols(lang: Lang): List<Row> {
+        val fa = lang == Lang.FA
+        return listOf(
+            digits(if (fa) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"),
+            Row(chars("@#$_&-+()/")),
+            Row(chars(if (fa) "*\"':;!؟=%" else "*\"':;!?=%")),
+            Row(chars("~`|<>[]{}") + back()),
+            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English"),
+        )
+    }
+
+    fun get(lang: Lang, symbols: Boolean): List<Row> = when {
+        symbols -> symbols(lang)
+        lang == Lang.FA -> persian
+        else -> english
+    }
+}
