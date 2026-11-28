@@ -101,8 +101,8 @@ object Layouts {
         return listOf(
             digits(if (fa) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"),
             Row(chars("@#\$_&-+()/")),
-            Row(chars("*\"':;!}=%")),
-            Row(chars(if (fa) "~`|<>[]{؟" else "~`|<>[]{?") + back()),
+            Row(chars("*\"':;!~=%")),
+            Row(chars(if (fa) "`|<>[]{}؟" else "`|<>[]{}?") + back()),
             bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English"),
         )
     }
