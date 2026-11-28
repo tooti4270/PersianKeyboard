@@ -74,6 +74,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     /** True while typing in a password field with حریم خصوصی فیلد رمز on. */
     private var sessionPrivate = false
 
+    /** True in email/URL fields: autocorrect never touches those. */
+    private var sessionNoCorrect = false
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
@@ -213,6 +216,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 (cls == android.text.InputType.TYPE_CLASS_NUMBER &&
                     variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD)
             )
+        sessionNoCorrect =
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_URI
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -489,6 +496,44 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var pendingOriginal: String? = null
     private var pendingCorrected: String? = null
 
+    // Words the user has taught the keyboard: undoing a correction teaches
+    // instantly; typing the same unknown word three times teaches it too.
+    // Learned words are never corrected away and are valid fix targets.
+    private var learnedCache: LinkedHashSet<String>? = null
+    private val seenUnknown = mutableMapOf<String, Int>()
+
+    private fun learnedSet(): LinkedHashSet<String> {
+        learnedCache?.let { return it }
+        val set = LinkedHashSet<String>()
+        val raw = prefs.learnedWords
+        if (raw.isNotEmpty()) set.addAll(raw.split('\u0001'))
+        learnedCache = set
+        return set
+    }
+
+    private fun learnWord(probeForm: String) {
+        if (prefs.incognito || sessionPrivate) return
+        if (probeForm.length < 3) return
+        val set = learnedSet()
+        if (!set.add(probeForm)) return
+        while (set.size > 400) set.remove(set.first())
+        prefs.learnedWords = set.joinToString("\u0001")
+    }
+
+    /** Count an unknown word he typed and left standing; the third time, learn it. */
+    private fun noteUnknownWord(probeForm: String) {
+        if (prefs.incognito || sessionPrivate) return
+        if (learnedSet().contains(probeForm)) return
+        if (seenUnknown.size > 500) seenUnknown.clear()
+        val n = (seenUnknown[probeForm] ?: 0) + 1
+        if (n >= 3) {
+            seenUnknown.remove(probeForm)
+            learnWord(probeForm)
+        } else {
+            seenUnknown[probeForm] = n
+        }
+    }
+
     /** Chars sitting next to each key on the current layout (fat-finger map). */
     private fun neighborMap(forLang: Lang): Map<Char, List<Char>> {
         if (neighborCacheLang == forLang && neighborCache.isNotEmpty()) return neighborCache
@@ -519,37 +564,87 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     /**
      * The smart engine (غلط‌یاب مجاورتی): a weighted edit distance where
-     * swapping a letter for a NEIGHBOURING key's letter costs only 0.4 — a
+     * swapping a letter for a NEIGHBOURING key's letter is cheap — a
      * fat-finger slip — while a random letter costs 1.0. That lets it fix
      * two slipped letters in one word, a slipped FIRST letter (the old
      * same-first-letter filter hid those completely), an extra letter
-     * picked up on the way, or a transposition — and still rank the true
-     * word first. Dictionary order breaks ties (lists are common-first).
+     * picked up on the way, or a transposition.
+     *
+     * The constants are tuned PER LANGUAGE on a typo simulator built from
+     * this very layout and dictionary (thousands of generated slips),
+     * scoring fix accuracy against "damage" — changing a valid word that
+     * is merely missing from the dictionary. Two guards came out of that
+     * tuning: a CONFIDENCE MARGIN (when two candidates score too close,
+     * the word is left exactly as typed) and learned words (words he
+     * taught the keyboard are valid targets too, so his own vocabulary
+     * can win over the dictionary).
      */
     private fun smartFix(probe: String, dict: List<String>): String? {
         val neighbors = neighborMap(lang)
-        val maxCost = when {
-            probe.length <= 3 -> 0.45f
-            probe.length <= 5 -> 1.05f
-            else -> 1.65f
+        val subCost: Float
+        val transCost: Float
+        val maxCost: Float
+        val bonus: Float
+        val margin: Float
+        if (lang == Lang.FA) {
+            subCost = 0.30f
+            transCost = 0.70f
+            maxCost = when {
+                probe.length <= 3 -> 0.85f
+                probe.length <= 5 -> 1.05f
+                else -> 1.50f
+            }
+            bonus = 0.10f
+            margin = 0.20f
+        } else {
+            subCost = 0.35f
+            transCost = 0.75f
+            maxCost = if (probe.length <= 5) 1.05f else 1.65f
+            bonus = 0.05f
+            margin = 0.30f
         }
         var best: String? = null
         var bestScore = Float.MAX_VALUE
-        for (cand in dict) {
-            if (kotlin.math.abs(cand.length - probe.length) > 2) continue
-            val d = weightedDistance(probe, cand, neighbors)
-            if (d <= 0f || d > maxCost) continue
-            val score = d - if (cand.firstOrNull() == probe.firstOrNull()) 0.05f else 0f
+        var secondScore = Float.MAX_VALUE
+        fun consider(cand: String) {
+            if (kotlin.math.abs(cand.length - probe.length) > 2) return
+            val d = weightedDistance(probe, cand, neighbors, subCost, transCost)
+            if (d <= 0f || d > maxCost) return
+            val score = d - if (cand.firstOrNull() == probe.firstOrNull()) bonus else 0f
             if (score < bestScore - 0.001f) {
+                secondScore = bestScore
                 best = cand
                 bestScore = score
+            } else if (score < secondScore) {
+                secondScore = score
             }
         }
+        for (cand in dict) consider(cand)
+        // his own taught words are valid targets too (same script only)
+        val learned = learnedSet()
+        if (learned.isNotEmpty()) {
+            val dictSet = HashSet(dict)
+            val probeFa = probe.firstOrNull()?.let { it in '\u0600'..'\u06FF' } ?: false
+            for (cand in learned) {
+                if (dictSet.contains(cand)) continue
+                val candFa = cand.firstOrNull()?.let { it in '\u0600'..'\u06FF' } ?: false
+                if (candFa == probeFa) consider(cand)
+            }
+        }
+        if (best == null) return null
+        // not confident enough: leave his word exactly as he typed it
+        if (secondScore != Float.MAX_VALUE && bestScore + margin > secondScore) return null
         return best
     }
 
     /** Damerau-Levenshtein with keyboard-aware substitution costs. */
-    private fun weightedDistance(a: String, b: String, neighbors: Map<Char, List<Char>>): Float {
+    private fun weightedDistance(
+        a: String,
+        b: String,
+        neighbors: Map<Char, List<Char>>,
+        subCost: Float,
+        transCost: Float,
+    ): Float {
         val n = a.length
         val m = b.length
         if (kotlin.math.abs(n - m) > 2) return 99f
@@ -560,12 +655,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             for (j in 1..m) {
                 val sub = when {
                     a[i - 1] == b[j - 1] -> 0f
-                    neighbors[a[i - 1]]?.contains(b[j - 1]) == true -> 0.4f
+                    neighbors[a[i - 1]]?.contains(b[j - 1]) == true -> subCost
                     else -> 1f
                 }
                 var v = minOf(dp[i - 1][j] + 1f, dp[i][j - 1] + 1f, dp[i - 1][j - 1] + sub)
                 if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                    v = minOf(v, dp[i - 2][j - 2] + 0.8f)
+                    v = minOf(v, dp[i - 2][j - 2] + transCost)
                 }
                 dp[i][j] = v
             }
@@ -574,11 +669,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun tryAutoCorrect(ic: InputConnection) {
-        if (sessionPrivate) return
+        if (sessionPrivate || sessionNoCorrect) return
         try {
             val word = currentWord()
             if (word.length < 3) return
             if (word.contains('\u200C') || word.any { it.isDigit() }) return
+            // a word he taught the keyboard is never touched again
+            val probeForm = if (lang == Lang.EN) word.lowercase() else word
+            if (learnedSet().contains(probeForm)) return
             if (lang == Lang.FA) {
                 val normalized = word.replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
                 if (normalized != word) {
@@ -610,7 +708,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     }
                 }
             }
-            if (fix == null) return
+            if (fix == null) {
+                // an unknown word he keeps typing is a word, not a typo
+                noteUnknownWord(probe)
+                return
+            }
             ic.deleteSurroundingText(word.length, 0)
             val out = if (lang == Lang.EN && word.first().isUpperCase()) {
                 fix.replaceFirstChar { it.uppercase() }
@@ -1328,6 +1430,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     ) {
                         ic.deleteSurroundingText(corr.length + trailing.length, 0)
                         ic.commitText(orig + trailing, 1)
+                        // undoing a correction teaches the keyboard his word
+                        learnWord(if (lang == Lang.EN) orig.lowercase() else orig)
                         resetTap()
                         if (!searchMode) stripView?.visibility = View.GONE
                         return

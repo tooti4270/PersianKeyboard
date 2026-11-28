@@ -212,6 +212,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("smart_correct", false)
         set(v) = sp.edit().putBoolean("smart_correct", v).apply()
 
+    /**
+     * Words the user has taught the keyboard — by undoing a correction or
+     * by simply typing them repeatedly. They are never "corrected" away
+     * and count as valid correction targets. Stored \u0001-joined.
+     */
+    var learnedWords: String
+        get() = sp.getString("learned_words", "") ?: ""
+        set(v) = sp.edit().putString("learned_words", v).apply()
+
     /** Key letter font: default | vazir | shabnam | sahel | samim. */
     var keyFont: String
         get() = sp.getString("key_font", "default") ?: "default"
@@ -299,7 +308,7 @@ class Prefs(context: Context) {
         "theme", "lang", "clip_history", "clip_pinned", "emoji_recents",
         "one_handed_side", "custom_bg_image", "custom_key_image",
         "key_sound_pack", "key_font", "gif_key", "pending_whatsnew",
-        "key_shape", "shortcuts",
+        "key_shape", "shortcuts", "learned_words",
     )
 
     /**

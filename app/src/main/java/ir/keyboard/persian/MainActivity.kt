@@ -272,7 +272,7 @@ class MainActivity : Activity() {
             addView(switchRow("دوضربه برای حرف دوم", "دوبار زدن روی یک حرف، جفتش را تایپ می‌کند (ص ص ← ض)", prefs.doubleTapAlt) { prefs.doubleTapAlt = it })
             addView(switchRow("تصحیح خودکار", "موقع فاصله‌زدن، کلمهٔ اشتباه با نزدیک‌ترین کلمهٔ درست جایگزین می‌شود", prefs.autoCorrect) { prefs.autoCorrect = it })
             addView(divider())
-            addView(switchRow("غلط‌یاب مجاورتی", "اگر انگشتت به کلید کناری بخورد، از روی چیدمان کلیدها کلمهٔ درست را پیدا می‌کند؛ حتی دو اشتباه در یک کلمه یا اشتباه در حرف اول. با یک بار حذف، تصحیح برمی‌گردد (با تصحیح خودکار کار می‌کند)", prefs.smartCorrect) { prefs.smartCorrect = it })
+            addView(switchRow("غلط‌یاب مجاورتی", "اگر انگشتت به کلید کناری بخورد، از روی چیدمان کلیدها کلمهٔ درست را پیدا می‌کند؛ حتی دو اشتباه در یک کلمه یا اشتباه در حرف اول. وقتی بین دو کلمه مردد باشد دست نمی‌زند. کلمه‌هایی که یادش دادی (با برگرداندن یک تصحیح، یا با چند بار نوشتنشان) دیگر هیچ‌وقت تصحیح نمی‌شوند. با یک بار حذف، تصحیح برمی‌گردد (با تصحیح خودکار کار می‌کند)", prefs.smartCorrect) { prefs.smartCorrect = it })
             addView(divider())
             addView(switchRow("پاک‌کردن با کشیدن", "از دکمه حذف به چپ بکش تا متن بیشتری پاک شود", prefs.dragDelete) { prefs.dragDelete = it })
             addView(divider())
