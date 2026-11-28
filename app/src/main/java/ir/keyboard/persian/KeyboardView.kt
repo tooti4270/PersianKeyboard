@@ -133,6 +133,8 @@ class KeyboardView(context: Context) : View(context) {
     private var activeBox: KeyBox? = null
     private var activePointerId = -1
     private var consumed = false
+    private var downX = 0f
+    private var downY = 0f
 
     // ---- key preview bubble ----
     private var previewBox: KeyBox? = null
@@ -403,6 +405,20 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val i = e.findPointerIndex(activePointerId)
                 val current = activeBox
+                // swipe on the space bar switches language (the ‹ › hints on it)
+                if (i >= 0 && current != null && !consumed && current.key.type == KeyType.SPACE) {
+                    val dx = e.getX(i) - downX
+                    if (kotlin.math.abs(dx) > dp(48f)) {
+                        consumed = true
+                        handler.removeCallbacks(longPress)
+                        previewBox = null
+                        buzz(25)
+                        haptic()
+                        listener?.onKey(current.key, true)
+                        invalidate()
+                    }
+                    return true
+                }
                 if (i >= 0 && current != null && !consumed && current.key.type != KeyType.BACK) {
                     val box = findBox(e.getX(i), e.getY(i))
                     if (box != null && box !== current && box.key.type != KeyType.BACK) {
@@ -431,6 +447,8 @@ class KeyboardView(context: Context) : View(context) {
         val box = findBox(x, y) ?: return
         activeBox = box
         activePointerId = pointerId
+        downX = x
+        downY = y
         consumed = false
         longPressed = false
         previewAlt = false

@@ -21,4 +21,20 @@ class Prefs(context: Context) {
             ?.filter { it.isNotEmpty() }
             ?: emptyList()
         set(value) = sp.edit().putString("clip_history", value.joinToString("\u0001")).apply()
+
+    /** Pinned clipboard items, shown in their own section and never auto-removed. */
+    var clipPinned: List<String>
+        get() = sp.getString("clip_pinned", "")
+            ?.split("\u0001")
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        set(value) = sp.edit().putString("clip_pinned", value.joinToString("\u0001")).apply()
+
+    /** Recently used emojis, most recent first. */
+    var emojiRecents: List<String>
+        get() = sp.getString("emoji_recents", "")
+            ?.split("\u0001")
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        set(value) = sp.edit().putString("emoji_recents", value.joinToString("\u0001")).apply()
 }
