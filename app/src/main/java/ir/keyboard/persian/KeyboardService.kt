@@ -53,6 +53,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         super.onCreate()
         prefs = Prefs(this)
         lang = prefs.lang
+        KeySounds.ensure(this)
     }
 
     override fun onCreateInputView(): View {
@@ -192,11 +193,24 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun currentTheme(): KbTheme {
+        var theme: KbTheme? = null
         if (prefs.theme != "system") {
-            Themes.byId(prefs.theme)?.let { return it }
+            theme = Themes.byId(prefs.theme)
         }
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        return if (night == Configuration.UI_MODE_NIGHT_YES) KbTheme.DARK else KbTheme.LIGHT
+        if (theme == null) {
+            val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            theme = if (night == Configuration.UI_MODE_NIGHT_YES) KbTheme.DARK else KbTheme.LIGHT
+        }
+        // the user's own colors (شخصی‌سازی) override the theme's
+        if (prefs.customBg != 0 || prefs.customKey != 0 || prefs.customText != 0) {
+            theme = theme.copy(
+                background = if (prefs.customBg != 0) prefs.customBg else theme.background,
+                key = if (prefs.customKey != 0) prefs.customKey else theme.key,
+                text = if (prefs.customText != 0) prefs.customText else theme.text,
+                bgEnd = if (prefs.customBg != 0) 0 else theme.bgEnd,
+            )
+        }
+        return theme
     }
 
     private fun refresh() {

@@ -15,7 +15,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import java.io.File
+import java.io.FileOutputStream
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -151,6 +154,17 @@ class MainActivity : Activity() {
             addView(navCard("🔊", "صدای کلید", "صدای واقعی سوییچ‌های مکانیکی") { showSounds() })
             addView(navCard("⌨️", "تست کیبورد", "اینجا تایپ و امتحان کن") { showTest() })
         })
+        root.addView(row().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(navCard("🖌️", "شخصی‌سازی", "عکس پس‌زمینه، عکس کلیدها، رنگ دلخواه") { showCustomize() })
+            addView(View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                }
+            })
+        })
         root.addView(TextView(this).apply {
             text = "داخل خود کیبورد هم با دکمهٔ ⚙ داشبورد باز می‌شود: ابزارها، تم‌ها و تنظیمات سریع."
             textSize = 12f
@@ -248,6 +262,140 @@ class MainActivity : Activity() {
         buildShortcutList(shortcutCard)
 
         setContentView(pageScroll(root))
+    }
+
+    // ------------------------------------------------------------ customize page
+
+    private val palette = listOf(
+        0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF3A3A3C.toInt(), 0xFF8E8E93.toInt(),
+        0xFF0A84FF.toInt(), 0xFF5E5CE6.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF375F.toInt(),
+        0xFFFF9F0A.toInt(), 0xFFFFD60A.toInt(), 0xFF30D158.toInt(), 0xFF64D2FF.toInt(),
+        0xFFF7F1E3.toInt(), 0xFF0B1026.toInt(), 0xFF571F36.toInt(), 0xFF062A3A.toInt(),
+    )
+
+    private fun showCustomize() {
+        currentPage = "customize"
+        val root = newRoot()
+        root.addView(backHeader("شخصی‌سازی کیبورد"))
+
+        root.addView(section("عکس پس‌زمینه"))
+        root.addView(card().apply {
+            addView(label(if (prefs.customBgImage.isEmpty()) "الان: رنگ و تم کیبورد" else "الان: عکس انتخاب‌شده ✓"))
+            addView(row().apply {
+                addView(actionButton("انتخاب عکس") { pickImage(41) })
+                if (prefs.customBgImage.isNotEmpty()) {
+                    addView(actionButton("حذف عکس") {
+                        prefs.customBgImage = ""
+                        showCustomize()
+                    })
+                }
+            })
+        })
+
+        root.addView(section("عکس روی کلیدها"))
+        root.addView(card().apply {
+            addView(label(if (prefs.customKeyImage.isEmpty()) "الان: رنگ کلیدهای تم" else "الان: عکس انتخاب‌شده ✓"))
+            addView(row().apply {
+                addView(actionButton("انتخاب عکس") { pickImage(42) })
+                if (prefs.customKeyImage.isNotEmpty()) {
+                    addView(actionButton("حذف عکس") {
+                        prefs.customKeyImage = ""
+                        showCustomize()
+                    })
+                }
+            })
+        })
+
+        root.addView(section("رنگ‌های دلخواه"))
+        root.addView(card().apply {
+            addView(colorRow("پس‌زمینه", prefs.customBg) { prefs.customBg = it; showCustomize() })
+            addView(divider())
+            addView(colorRow("کلیدها", prefs.customKey) { prefs.customKey = it; showCustomize() })
+            addView(divider())
+            addView(colorRow("متن", prefs.customText) { prefs.customText = it; showCustomize() })
+            addView(TextView(this@MainActivity).apply {
+                text = "رنگ دلخواه روی تم فعلی سوار می‌شود؛ دایرهٔ خالی یعنی «رنگ خود تم»."
+                textSize = 12f
+                setTextColor(colSub)
+                setPadding(0, dp(8), 0, 0)
+            })
+        })
+
+        root.addView(section("بازنشانی"))
+        root.addView(card().apply {
+            addView(actionButton("حذف همهٔ شخصی‌سازی‌ها") {
+                prefs.customBg = 0
+                prefs.customKey = 0
+                prefs.customText = 0
+                prefs.customBgImage = ""
+                prefs.customKeyImage = ""
+                showCustomize()
+            })
+        })
+        setContentView(pageScroll(root))
+    }
+
+    private fun colorRow(title: String, current: Int, onPick: (Int) -> Unit): View {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(label(title))
+        val scroll = HorizontalScrollView(this)
+        val r = row()
+        r.addView(chipView(0, current == 0) { onPick(0) })
+        for (c in palette) {
+            r.addView(chipView(c, current == c) { onPick(c) })
+        }
+        scroll.addView(r)
+        container.addView(scroll)
+        return container
+    }
+
+    private fun chipView(color: Int, selected: Boolean, onClick: () -> Unit): View {
+        return View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (color == 0) {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), colSub)
+                } else {
+                    setColor(color)
+                }
+                if (selected) setStroke(dp(3), colAccent)
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun pickImage(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, requestCode)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if ((requestCode == 41 || requestCode == 42) && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                try {
+                    val file = File(filesDir, if (requestCode == 41) "custom_bg.jpg" else "custom_key.jpg")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(file).use { out -> input.copyTo(out) }
+                    }
+                    if (requestCode == 41) prefs.customBgImage = file.absolutePath
+                    else prefs.customKeyImage = file.absolutePath
+                    Toast.makeText(this, "عکس ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
+                }
+            }
+            showCustomize()
+        }
     }
 
     // ------------------------------------------------------------ themes page

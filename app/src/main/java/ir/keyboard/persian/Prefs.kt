@@ -174,6 +174,29 @@ class Prefs(context: Context) {
         get() = sp.getInt("key_sound_preset", 0)
         set(v) = sp.edit().putInt("key_sound_preset", v).apply()
 
+    /** Custom colors overriding the theme; 0 = use the theme's color. */
+    var customBg: Int
+        get() = sp.getInt("custom_bg", 0)
+        set(v) = sp.edit().putInt("custom_bg", v).apply()
+
+    var customKey: Int
+        get() = sp.getInt("custom_key", 0)
+        set(v) = sp.edit().putInt("custom_key", v).apply()
+
+    var customText: Int
+        get() = sp.getInt("custom_text", 0)
+        set(v) = sp.edit().putInt("custom_text", v).apply()
+
+    /** Absolute path of the user's background photo ("" = none). */
+    var customBgImage: String
+        get() = sp.getString("custom_bg_image", "") ?: ""
+        set(v) = sp.edit().putString("custom_bg_image", v).apply()
+
+    /** Absolute path of the user's key texture photo ("" = none). */
+    var customKeyImage: String
+        get() = sp.getString("custom_key_image", "") ?: ""
+        set(v) = sp.edit().putString("custom_key_image", v).apply()
+
     /** Mechanical sound pack id (assets/sounds/<id>), from the kbsim pack set. */
     var keySoundPack: String
         get() = sp.getString("key_sound_pack", "mxblue") ?: "mxblue"

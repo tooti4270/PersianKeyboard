@@ -72,23 +72,25 @@ object Layouts {
 
     val english: List<Row> = listOf(
         digits("1234567890"),
+        // no long-press digits/symbols on English letters (Ali): digits and
+        // symbols live on the symbols page behind the !#1 key instead
         Row(
             listOf(
-                k("q", "%"), k("w", "\\"), k("e", "|"), k("r", "="), k("t", "["),
-                k("y", "]"), k("u", "<"), k("i", ">"), k("o", "{"), k("p", "}"),
+                k("q"), k("w"), k("e"), k("r"), k("t"),
+                k("y"), k("u"), k("i"), k("o"), k("p"),
             )
         ),
         Row(
             listOf(
-                k("a", "@"), k("s", "#"), k("d", "$"), k("f", "_"), k("g", "&"),
-                k("h", "-"), k("j", "+"), k("k", "("), k("l", ")"),
+                k("a"), k("s"), k("d"), k("f"), k("g"),
+                k("h"), k("j"), k("k"), k("l"),
             ),
             inset = 0.045f,
         ),
         Row(
             listOf(
-                shift(), k("z", "*"), k("x", "\""), k("c", "'"), k("v", ":"),
-                k("b", ";"), k("n", "!"), k("m", "?"), back(),
+                shift(), k("z"), k("x"), k("c"), k("v"),
+                k("b"), k("n"), k("m"), back(),
             )
         ),
         bottom("!#1", ",", "English"),

@@ -2,7 +2,11 @@ package ir.keyboard.persian
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.LinearGradient
 import android.graphics.Shader
 import android.graphics.Paint
@@ -13,6 +17,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -60,6 +65,46 @@ class KeyboardView(context: Context) : View(context) {
     private val radius get() = dp(theme.keyRadius)
     private val shadowDy get() = dp(theme.shadowDp)
     private val bgPaint = Paint()
+
+    // ---- press animation + user photos (شخصی‌سازی) ----
+    private var pressStartMs = 0L
+    private val clipPath = Path()
+    private var bgBmp: Bitmap? = null
+    private var keyBmp: Bitmap? = null
+    private var loadedImgSig: String? = null
+
+    private val animTick = object : Runnable {
+        override fun run() {
+            if (activeBox != null && SystemClock.uptimeMillis() - pressStartMs < 95) {
+                invalidate()
+                handler.postDelayed(this, 16)
+            }
+        }
+    }
+
+    private fun pressAnimF(): Float =
+        ((SystemClock.uptimeMillis() - pressStartMs) / 70f).coerceIn(0f, 1f)
+
+    private fun ensureImages() {
+        val sig = prefs.customBgImage + "|" + prefs.customKeyImage
+        if (sig == loadedImgSig) return
+        loadedImgSig = sig
+        bgBmp = decodeImage(prefs.customBgImage)
+        keyBmp = decodeImage(prefs.customKeyImage)
+    }
+
+    private fun decodeImage(path: String): Bitmap? = try {
+        if (path.isEmpty()) null else BitmapFactory.decodeFile(path)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun flashColor(base: Int, alphaF: Float): Int {
+        val lum = (0.299 * Color.red(base) + 0.587 * Color.green(base) +
+            0.114 * Color.blue(base)) / 255.0
+        val c = if (lum > 0.6) 0x000000 else 0xFFFFFF
+        return c or ((alphaF * 255).toInt() shl 24)
+    }
     private var bottomInset = 0
 
     // ---- paints ----
@@ -279,7 +324,17 @@ class KeyboardView(context: Context) : View(context) {
     // ---------------------------------------------------------------- drawing
 
     override fun onDraw(canvas: Canvas) {
-        if (theme.bgEnd != 0) {
+        ensureImages()
+        val bg = bgBmp
+        if (bg != null) {
+            val scale = maxOf(width.toFloat() / bg.width, height.toFloat() / bg.height)
+            val dw = bg.width * scale
+            val dh = bg.height * scale
+            val dx = (width - dw) / 2f
+            val dy = (height - dh) / 2f
+            tmpRect.set(dx, dy, dx + dw, dy + dh)
+            canvas.drawBitmap(bg, null, tmpRect, null)
+        } else if (theme.bgEnd != 0) {
             bgPaint.shader = LinearGradient(
                 0f, 0f, 0f, height.toFloat(),
                 theme.background, theme.bgEnd, Shader.TileMode.CLAMP
@@ -328,26 +383,60 @@ class KeyboardView(context: Context) : View(context) {
         val r = box.rect
         val key = box.key
         val pressed = box === activeBox
+        val f = if (pressed) pressAnimF() else 0f
 
-        // a raised key casts a bottom edge; a pressed key sinks in (no edge,
-        // slightly inset) so typing feels physical instead of tapping glass
-        if (!pressed) {
-            keyPaint.color = theme.shadow
-            tmpRect.set(r.left, r.top + shadowDy, r.right, r.bottom + shadowDy)
+        // the raised edge melts away as the key sinks (press animation)
+        if (!pressed || f < 1f) {
+            val a = (Color.alpha(theme.shadow) * (1f - f)).toInt()
+            keyPaint.color = (theme.shadow and 0x00FFFFFF) or (a shl 24)
+            val dy = shadowDy * (1f - f)
+            tmpRect.set(r.left, r.top + dy, r.right, r.bottom + dy)
             canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
         }
 
-        keyPaint.color = when {
-            pressed -> theme.pressed
-            key.fn -> theme.fnKey
-            else -> theme.key
-        }
-        if (pressed) {
-            tmpRect.set(r.left + dp(1f), r.top + dp(1.5f), r.right - dp(1f), r.bottom - dp(0.5f))
-            canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+        val bmp = keyBmp
+        if (bmp != null && key.type == KeyType.CHAR && width > 0 && height > 0) {
+            // the user's photo as a continuous texture across the letter keys
+            canvas.save()
+            clipPath.reset()
+            clipPath.addRoundRect(r, radius, radius, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+            val src = Rect(
+                (r.left / width * bmp.width).toInt(),
+                (r.top / height * bmp.height).toInt(),
+                (r.right / width * bmp.width).toInt(),
+                (r.bottom / height * bmp.height).toInt()
+            )
+            canvas.drawBitmap(bmp, src, r, null)
+            canvas.restore()
+            if (pressed) {
+                keyPaint.color = (theme.pressed and 0x00FFFFFF) or (0x8A shl 24)
+                canvas.drawRoundRect(r, radius, radius, keyPaint)
+            }
         } else {
+            keyPaint.color = when {
+                pressed -> theme.pressed
+                key.fn -> theme.fnKey
+                else -> theme.key
+            }
+            if (pressed) {
+                val ix = dp(1f) * f
+                tmpRect.set(
+                    r.left + ix, r.top + dp(1.5f) * f,
+                    r.right - ix, r.bottom - dp(0.5f) * f
+                )
+                canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+            } else {
+                canvas.drawRoundRect(r, radius, radius, keyPaint)
+            }
+        }
+
+        // impact flash that fades over the press animation
+        if (pressed && f < 1f) {
+            keyPaint.color = flashColor(theme.key, (1f - f) * 0.16f)
             canvas.drawRoundRect(r, radius, radius, keyPaint)
         }
+
         if (theme.border != 0 && !pressed) {
             keyPaint.style = Paint.Style.STROKE
             keyPaint.strokeWidth = dp(1.1f)
@@ -516,8 +605,11 @@ class KeyboardView(context: Context) : View(context) {
         glideSeq.clear()
         if (box.key.type == KeyType.CHAR) glideSeq += box
         previewBox = if (box.key.type == KeyType.CHAR) box else null
+        pressStartMs = SystemClock.uptimeMillis()
+        handler.removeCallbacks(animTick)
+        handler.post(animTick)
         haptic()
-        if (prefs.vibrationStrength >= 50) buzz(10)
+        buzz(14)
         click(
             when (box.key.type) {
                 KeyType.SPACE -> KeySounds.Kind.SPACE
@@ -575,6 +667,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun haptic() {
+        if (!prefs.keyVibration) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
