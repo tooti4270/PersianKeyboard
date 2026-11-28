@@ -84,14 +84,25 @@ class MainActivity : Activity() {
         root.addView(section("ظاهر"))
         root.addView(card().apply {
             addView(label("تم"))
-            val group = RadioGroup(this@MainActivity).apply { orientation = RadioGroup.HORIZONTAL }
-            listOf("system" to "مطابق سیستم", "light" to "روشن", "dark" to "تیره").forEach { (value, title) ->
+            val group = RadioGroup(this@MainActivity)
+            val themeOptions = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
+            themeOptions.forEach { (value, title) ->
                 group.addView(RadioButton(this@MainActivity).apply {
                     id = View.generateViewId()
-                    text = title
                     tag = value
                     setTextColor(colText)
                     isChecked = prefs.theme == value
+                    val dotColor = Themes.byId(value)?.primary
+                    text = if (dotColor != null) {
+                        android.text.SpannableString("●  $title").apply {
+                            setSpan(
+                                android.text.style.ForegroundColorSpan(dotColor),
+                                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                        }
+                    } else {
+                        title
+                    }
                 })
             }
             group.setOnCheckedChangeListener { g, checkedId ->
@@ -111,6 +122,12 @@ class MainActivity : Activity() {
             addView(divider())
             addView(seekRow("شدت لرزش", 20, 100, prefs.vibrationStrength, "%") { prefs.vibrationStrength = it })
         })
+
+        // ------------------------------------------------ صدای فشردن کلید
+        root.addView(section("صدای فشردن کلید"))
+        val soundCard = card()
+        root.addView(soundCard)
+        buildSoundPicker(soundCard)
 
         // ------------------------------------------------ تایپ هوشمند
         root.addView(section("تایپ هوشمند"))
@@ -292,6 +309,52 @@ class MainActivity : Activity() {
             })
         })
         return container
+    }
+
+    private fun buildSoundPicker(card: LinearLayout) {
+        card.removeAllViews()
+        card.addView(TextView(this).apply {
+            text = "یکی را انتخاب کن تا صدایش پخش شود؛ «پیش‌فرض» صدای خود سیستم است."
+            textSize = 12f
+            setTextColor(colSub)
+            setPadding(0, 0, 0, dp(6))
+        })
+        fun presetButton(labelText: String, preset: Int): Button {
+            return Button(this).apply {
+                text = labelText
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                }
+                if (prefs.keySoundPreset == preset) {
+                    setBackgroundColor(colAccent)
+                    setTextColor(Color.WHITE)
+                }
+                setOnClickListener {
+                    prefs.keySoundPreset = preset
+                    if (preset > 0) KeySounds.play(this@MainActivity, preset)
+                    buildSoundPicker(card)
+                }
+            }
+        }
+        card.addView(row().apply { addView(presetButton("پیش‌فرض سیستم", 0)) })
+        var preset = 1
+        for (family in 0 until 5) {
+            card.addView(TextView(this@MainActivity).apply {
+                text = KeySounds.familyOf(preset)
+                textSize = 13f
+                setTextColor(colAccent)
+                setPadding(0, dp(8), 0, dp(2))
+            })
+            repeat(2) {
+                val r = row()
+                repeat(5) {
+                    r.addView(presetButton(((preset - 1) % 10 + 1).toString(), preset))
+                    preset++
+                }
+                card.addView(r)
+            }
+        }
     }
 
     private fun buildShortcutList(card: LinearLayout) {

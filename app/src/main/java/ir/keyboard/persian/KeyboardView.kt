@@ -128,7 +128,12 @@ class KeyboardView(context: Context) : View(context) {
     private fun click() {
         try {
             if (!prefs.keySound) return
-            audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+            val preset = prefs.keySoundPreset
+            if (preset in 1..KeySounds.COUNT) {
+                KeySounds.play(context, preset)
+            } else {
+                audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+            }
         } catch (e: Exception) {
             // ignore
         }
@@ -543,6 +548,6 @@ class KeyboardView(context: Context) : View(context) {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
     companion object {
-        private const val LONG_PRESS_MS = 380L
+        private const val LONG_PRESS_MS = 200L
     }
 }

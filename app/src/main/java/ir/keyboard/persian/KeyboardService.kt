@@ -157,6 +157,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             resetTap()
             showKeyboard()
         }
+        pv.onDashEntry = { id -> onDashAction(id) }
         panelView = pv
     }
 
@@ -187,13 +188,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         refresh()
     }
 
-    private fun currentTheme(): KbTheme = when (prefs.theme) {
-        "light" -> KbTheme.LIGHT
-        "dark" -> KbTheme.DARK
-        else -> {
-            val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-            if (night == Configuration.UI_MODE_NIGHT_YES) KbTheme.DARK else KbTheme.LIGHT
+    private fun currentTheme(): KbTheme {
+        if (prefs.theme != "system") {
+            Themes.byId(prefs.theme)?.let { return it }
         }
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (night == Configuration.UI_MODE_NIGHT_YES) KbTheme.DARK else KbTheme.LIGHT
     }
 
     private fun refresh() {
@@ -226,11 +226,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             ToolbarAction.CLIPBOARD -> showPanel(PanelMode.CLIPBOARD)
             ToolbarAction.EDIT -> showPanel(PanelMode.EDIT)
             ToolbarAction.CALC -> showPanel(PanelMode.CALC)
-            ToolbarAction.SETTINGS -> {
-                val intent = Intent(this, MainActivity::class.java)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
-            }
+            ToolbarAction.COPY -> currentInputConnection?.performContextMenuAction(android.R.id.copy)
+            ToolbarAction.CUT -> currentInputConnection?.performContextMenuAction(android.R.id.cut)
+            ToolbarAction.PASTE -> currentInputConnection?.performContextMenuAction(android.R.id.paste)
+            ToolbarAction.SETTINGS -> showPanel(PanelMode.DASHBOARD)
             ToolbarAction.CURSOR_LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
             ToolbarAction.CURSOR_RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
         }
@@ -260,9 +259,82 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (mode == PanelMode.EDIT) {
             buildEditButtons(pv)
         }
+        if (mode == PanelMode.DASHBOARD) {
+            buildDashboard(pv)
+        }
         pv.showMode(mode)
         panelShown = true
         setInputView(pv)
+    }
+
+    private fun onOff(v: Boolean) = if (v) "روشن" else "خاموش"
+
+    private fun buildDashboard(pv: PanelView) {
+        val e = mutableListOf<DashEntry>()
+        e += DashEntry.Header("ابزارها")
+        e += DashEntry.Entry("کلیپ‌بورد", "", DASH_CLIP)
+        e += DashEntry.Entry("ایموجی", "", DASH_EMOJI)
+        if (prefs.editPanel) e += DashEntry.Entry("ویرایش متن", "", DASH_EDIT)
+        if (prefs.calculator) e += DashEntry.Entry("ماشین‌حساب", "", DASH_CALC)
+        e += DashEntry.Header("سفارشی‌سازی")
+        val themeName = if (prefs.theme == "system") "مطابق سیستم" else Themes.nameOf(prefs.theme)
+        e += DashEntry.Entry("تم", themeName, DASH_THEME)
+        e += DashEntry.Entry("حالت ناشناس", onOff(prefs.incognito), DASH_INCOGNITO)
+        e += DashEntry.Entry("حالت یک‌دستی", onOff(prefs.oneHanded), DASH_ONEHAND)
+        e += DashEntry.Entry("کیبورد شناور", onOff(prefs.floating), DASH_FLOAT)
+        e += DashEntry.Entry("ارتفاع کیبورد", "${prefs.heightPercent}٪", DASH_HEIGHT)
+        e += DashEntry.Header("تنظیمات")
+        e += DashEntry.Entry("تنظیمات کامل", "", DASH_SETTINGS)
+        pv.dashEntries = e
+    }
+
+    private fun onDashAction(id: Int) {
+        val pv = panelView ?: return
+        when (id) {
+            DASH_CLIP -> showPanel(PanelMode.CLIPBOARD)
+            DASH_EMOJI -> showPanel(PanelMode.EMOJI)
+            DASH_EDIT -> showPanel(PanelMode.EDIT)
+            DASH_CALC -> showPanel(PanelMode.CALC)
+            DASH_THEME -> {
+                val ids = listOf("system") + Themes.ALL.map { it.id }
+                val next = ids[(ids.indexOf(prefs.theme) + 1) % ids.size]
+                prefs.theme = next
+                refresh()
+                showPanel(PanelMode.DASHBOARD)
+            }
+            DASH_INCOGNITO -> {
+                prefs.incognito = !prefs.incognito
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DASH_ONEHAND -> {
+                prefs.oneHanded = !prefs.oneHanded
+                if (prefs.oneHanded) prefs.floating = false
+                applyLayoutMode()
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DASH_FLOAT -> {
+                prefs.floating = !prefs.floating
+                if (prefs.floating) prefs.oneHanded = false
+                applyLayoutMode()
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DASH_HEIGHT -> {
+                val steps = listOf(90, 100, 110, 120)
+                val idx = steps.indexOf(prefs.heightPercent)
+                prefs.heightPercent = steps[(idx + 1) % steps.size]
+                keyboardView?.requestLayout()
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DASH_SETTINGS -> {
+                val intent = Intent(this, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+            }
+        }
     }
 
     private fun buildEditButtons(pv: PanelView) {
@@ -691,6 +763,16 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     companion object {
+        const val DASH_CLIP = 1
+        const val DASH_EMOJI = 2
+        const val DASH_EDIT = 3
+        const val DASH_CALC = 4
+        const val DASH_THEME = 5
+        const val DASH_INCOGNITO = 6
+        const val DASH_ONEHAND = 7
+        const val DASH_FLOAT = 8
+        const val DASH_HEIGHT = 9
+        const val DASH_SETTINGS = 10
         private const val DOUBLE_TAP_MS = 400L
     }
 }

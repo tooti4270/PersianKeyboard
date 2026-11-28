@@ -159,6 +159,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("vibration_strength", 100)
         set(v) = sp.edit().putInt("vibration_strength", v).apply()
 
+    /** Key-press sound preset: 0 = system default, 1..50 = synthesized sounds. */
+    var keySoundPreset: Int
+        get() = sp.getInt("key_sound_preset", 0)
+        set(v) = sp.edit().putInt("key_sound_preset", v).apply()
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")
