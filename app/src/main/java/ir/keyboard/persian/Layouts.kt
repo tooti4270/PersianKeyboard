@@ -97,7 +97,7 @@ object Layouts {
         val fa = lang == Lang.FA
         return listOf(
             digits(if (fa) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"),
-            Row(chars("@#$_&-+()/")),
+            Row(chars("@#\$_&-+()/")),
             Row(chars(if (fa) "*\"':;!؟=%" else "*\"':;!?=%")),
             Row(chars("~`|<>[]{}") + back()),
             bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English"),
