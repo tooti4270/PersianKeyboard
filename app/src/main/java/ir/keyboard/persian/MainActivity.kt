@@ -288,6 +288,9 @@ class MainActivity : Activity() {
         root.addView(section("قابلیت‌ها"))
         root.addView(card().apply {
             addView(switchRow("پیشنهاد کلیپ‌بورد", "متن کپی‌شده بالای کیبورد پیشنهاد شود", prefs.clipSuggestion) { prefs.clipSuggestion = it })
+            addView(switchRow("تصویر در کلیپ‌بورد", "تصویر کپی‌شده هم در کلیپ‌بورد می‌آید و می‌شود چسباندش", prefs.clipImages) { prefs.clipImages = it })
+            addView(switchRow("ذخیره نکردن کلیپ‌های حساس", "چیزهایی که برنامه‌ها حساس علامت می‌زنند (مثل رمزها) در تاریخچه نمی‌آیند", prefs.clipSkipSensitive) { prefs.clipSkipSensitive = it })
+            addView(switchRow("ماندن در کلیپ‌بورد", "بعد از چسباندن یک مورد، پنل کلیپ‌بورد باز بماند", prefs.clipStay) { prefs.clipStay = it })
             addView(divider())
             addView(switchRow("پنل ویرایش متن", "دکمه ویرایش در نوار ابزار: انتخاب، کپی، برش، چسباندن و مکان‌نما", prefs.editPanel) { prefs.editPanel = it })
             addView(divider())
@@ -327,6 +330,8 @@ class MainActivity : Activity() {
         root.addView(section("ایموجی و پنل‌ها"))
         root.addView(card().apply {
             addView(switchRow("جستجوی ایموجی", "با تایپ‌کردن کلمه، ایموجی پیدا کن", prefs.emojiSearch) { prefs.emojiSearch = it })
+            addView(switchRow("ایموجی‌های موردعلاقه", "یک تب ستاره‌دار اضافه می‌شود؛ روی هر ایموجی نگه دار تا به موردعلاقه‌ها برود و ستاره‌دارها در همهٔ تب‌ها علامت می‌خورند", prefs.emojiFavoritesOn) { prefs.emojiFavoritesOn = it })
+            addView(switchRow("شبکهٔ فشردهٔ ایموجی", "ایموجی‌ها کوچک‌تر می‌شوند و در هر ردیف ۱۰ تا می‌آید", prefs.emojiCompact) { prefs.emojiCompact = it })
             addView(divider())
             addView(switchRow("پیشنهاد ایموجی با کلمه", "کلمه‌ای مثل «گل» بنویسی، ایموجیش پیشنهاد شود", prefs.emojiWordSuggest) { prefs.emojiWordSuggest = it })
             addView(divider())

@@ -38,6 +38,39 @@ class Prefs(context: Context) {
             ?: emptyList()
         set(value) = sp.edit().putString("emoji_recents", value.joinToString("\u0001")).apply()
 
+    /** Emojis he pinned as favorites (long-press in the emoji panel). */
+    var emojiFavorites: List<String>
+        get() = sp.getString("emoji_favorites", "")
+            ?.split("\u0001")
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+        set(value) = sp.edit().putString("emoji_favorites", value.joinToString("\u0001")).apply()
+
+    /** تب ایموجی‌های موردعلاقه (ستاره‌دارها، با نگه‌داشتن روی ایموجی) */
+    var emojiFavoritesOn: Boolean
+        get() = bool("f_emoji_favorites")
+        set(v) = boolSet("f_emoji_favorites", v)
+
+    /** شبکهٔ فشردهٔ ایموجی (ستون‌های بیشتر، خانه‌های کوچک‌تر) */
+    var emojiCompact: Boolean
+        get() = bool("f_emoji_compact")
+        set(v) = boolSet("f_emoji_compact", v)
+
+    /** ذخیره و چسباندن تصویرهای کپی‌شده در کلیپ‌بورد */
+    var clipImages: Boolean
+        get() = bool("f_clip_images")
+        set(v) = boolSet("f_clip_images", v)
+
+    /** کلیپ‌های حساس (مثل رمزها) در تاریخچه ذخیره نشوند */
+    var clipSkipSensitive: Boolean
+        get() = bool("f_clip_sensitive")
+        set(v) = boolSet("f_clip_sensitive", v)
+
+    /** بعد از چسباندن از کلیپ‌بورد، پنل باز بماند */
+    var clipStay: Boolean
+        get() = bool("f_clip_stay")
+        set(v) = boolSet("f_clip_stay", v)
+
     // ---------------------------------------------------------------
     // Feature toggles — everything OFF by default (Ali's rule:
     // nothing is enabled unless he turns it on in settings).
@@ -298,6 +331,8 @@ class Prefs(context: Context) {
         "f_clip_suggestion", "f_edit_panel", "f_voice", "f_skin_tones",
         "f_emoji_search", "f_emoji_word", "f_kaomoji", "f_calc", "f_shortcuts",
         "f_incognito", "f_floating", "f_one_handed", "f_auto_spacing",
+        "f_emoji_favorites", "f_emoji_compact", "f_clip_images",
+        "f_clip_sensitive", "f_clip_stay",
         "f_double_space", "f_auto_cap", "f_undo", "f_drag_delete", "f_glide",
         "f_autocorrect", "double_tap_alt", "key_sound", "key_vibration",
         "auto_update_check", "smart_correct", "datetime_insert", "text_fixer",
@@ -306,6 +341,7 @@ class Prefs(context: Context) {
     )
     private val STRING_KEYS = setOf(
         "theme", "lang", "clip_history", "clip_pinned", "emoji_recents",
+        "emoji_favorites",
         "one_handed_side", "custom_bg_image", "custom_key_image",
         "key_sound_pack", "key_font", "gif_key", "pending_whatsnew",
         "key_shape", "shortcuts", "learned_words",

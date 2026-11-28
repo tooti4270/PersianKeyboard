@@ -13,6 +13,17 @@ import kotlin.math.min
 
 enum class PanelMode { EMOJI, CLIPBOARD, EDIT, CALC, DASHBOARD, TRANSLATE }
 
+/**
+ * Clipboard-history entries starting with this marker are copied IMAGES;
+ * the rest of the entry is the file name under filesDir/clips (the image
+ * itself is copied into private storage at capture time, because content
+ * URIs lose their read permission soon after copying).
+ */
+const val CLIP_IMAGE_PREFIX = "\u0002IMG:"
+
+fun clipImageName(entry: String): String? =
+    if (entry.startsWith(CLIP_IMAGE_PREFIX)) entry.removePrefix(CLIP_IMAGE_PREFIX) else null
+
 /** Actions of the toolbar strip shown above the keyboard. */
 enum class ToolbarAction { CLIPBOARD, EMOJI, EDIT, CALC, TRANSLATE, COPY, CUT, PASTE, CURSOR_LEFT, CURSOR_RIGHT, SETTINGS }
 
@@ -285,6 +296,19 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
      */
     private var recentsShown: List<String> = emptyList()
 
+    // favorites (⭐) tab + compact grid — flagship emoji panel extras
+    var showFavoritesTab: Boolean = false
+    var emojiFavorites: List<String> = emptyList()
+    var onFavoriteToggle: ((String) -> Unit)? = null
+    var compactGrid: Boolean = false
+
+    private val favCount get() = if (showFavoritesTab) 1 else 0
+    private val favTabIndex get() = if (showFavoritesTab) 1 else -1
+    private val isFavTab get() = showFavoritesTab && tab == 1
+
+    /** Category index for a tab, skipping Recents (and Favorites when on). */
+    private fun catIndex(t: Int) = t - 1 - favCount
+
     var showKaomojiTab: Boolean = false
     var showGifTab: Boolean = false
     var onGifTabShown: (() -> Unit)? = null
@@ -341,12 +365,18 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private var calcExpr: String = ""
     private var toneBase: String? = null
     private var toneFired = false
+    private var favFired = false
     private var downCellEmoji: String? = null
     private val toneRunnable = Runnable {
         val e = downCellEmoji ?: return@Runnable
         if (showSkinTones && e in EmojiData.TONEABLE) {
             toneBase = e
             toneFired = true
+            invalidate()
+        } else if (showFavoritesTab) {
+            // long-press on any other emoji pins/unpins it as a favorite
+            favFired = true
+            onFavoriteToggle?.invoke(e)
             invalidate()
         }
     }
@@ -385,7 +415,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val cols = when {
             isGifTab -> 4
             isKaomojiTab -> 2
-            else -> 8
+            else -> gridCols
         }
         return ((count + cols - 1) / cols) * cellH
     }
@@ -399,6 +429,25 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     // clipboard action mode (after long-press on an item)
     private var actionItem: String? = null
     private var actionPinned = false
+
+    /** Full text of a clipboard item being previewed (long-press → مشاهده). */
+    private var previewItem: String? = null
+
+    private val srcRect = android.graphics.Rect()
+    private val thumbCache = mutableMapOf<String, android.graphics.Bitmap?>()
+
+    private fun clipThumb(name: String): android.graphics.Bitmap? {
+        if (thumbCache.containsKey(name)) return thumbCache[name]
+        val bmp = try {
+            val f = java.io.File(context.filesDir, "clips/$name")
+            if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else null
+        } catch (e: Exception) {
+            null
+        }
+        if (thumbCache.size > 24) thumbCache.clear()
+        thumbCache[name] = bmp
+        return bmp
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingItem: ClipRow.Item? = null
@@ -416,7 +465,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private val headerH get() = dp(52f)
     private val pagerH get() = dp(30f)
     private val tabsH get() = dp(46f)
-    private val cellH get() = dp(50f)
+    private val cellH get() = if (compactGrid) dp(44f) else dp(50f)
+    private val gridCols get() = if (compactGrid) 10 else 8
     private val clipRowH get() = dp(48f)
     private val bottomBarH get() = dp(48f)
     private val clipRowsPerPage = 6
@@ -429,12 +479,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val maxTab = when {
             showGifTab -> gifTabIndex
             showKaomojiTab -> kaomojiTabIndex
-            else -> EmojiData.CATEGORIES.size
+            else -> EmojiData.CATEGORIES.size + favCount
         }
         if (tab > maxTab) tab = 0
         page = 0
         clipPage = 0
         actionItem = null
+        previewItem = null
         toneBase = null
         emojiScrollY = 0f
         stopFling()
@@ -466,14 +517,17 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     // ------------------------------------------------------------- emoji data
 
-    private fun currentEmojis(): List<String> =
-        if (tab == 0) recentsShown else EmojiData.CATEGORIES[tab - 1].emojis
+    private fun currentEmojis(): List<String> = when {
+        isFavTab -> emojiFavorites
+        tab == 0 -> recentsShown
+        else -> EmojiData.CATEGORIES[catIndex(tab)].emojis
+    }
 
-    private val kaomojiTabIndex get() = EmojiData.CATEGORIES.size + 1
+    private val kaomojiTabIndex get() = EmojiData.CATEGORIES.size + 1 + favCount
     private val isKaomojiTab get() = showKaomojiTab && tab == kaomojiTabIndex
-    private val gifTabIndex get() = EmojiData.CATEGORIES.size + 1 + if (showKaomojiTab) 1 else 0
+    private val gifTabIndex get() = EmojiData.CATEGORIES.size + 1 + favCount + if (showKaomojiTab) 1 else 0
     private val isGifTab get() = showGifTab && tab == gifTabIndex
-    private val totalTabs get() = EmojiData.CATEGORIES.size + 1 +
+    private val totalTabs get() = EmojiData.CATEGORIES.size + 1 + favCount +
         (if (showKaomojiTab) 1 else 0) + (if (showGifTab) 1 else 0)
 
     private fun pageCount(): Int {
@@ -484,8 +538,9 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private fun tabTitle(): String = when {
         isKaomojiTab -> "شکلک متنی"
+        isFavTab -> "موردعلاقه‌ها"
         tab == 0 -> "اخیرها"
-        else -> EmojiData.CATEGORIES[tab - 1].title
+        else -> EmojiData.CATEGORIES[catIndex(tab)].title
     }
 
     // ------------------------------------------------------------- clipboard data
@@ -707,7 +762,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             paint.textAlign = Paint.Align.CENTER
             paint.color = theme.hint
             paint.textSize = dp(15f)
-            canvas.drawText("هنوز ایموجی‌ای استفاده نکردی", width / 2f, top + viewH / 2f, paint)
+            canvas.drawText(
+                if (isFavTab) "هنوز موردعلاقه‌ای نداری؛ روی یک ایموجی نگه دار تا اینجا بیاید"
+                else "هنوز ایموجی‌ای استفاده نکردی",
+                width / 2f, top + viewH / 2f, paint,
+            )
             paint.textAlign = Paint.Align.LEFT
             return
         }
@@ -729,11 +788,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 canvas.drawText(EmojiData.KAOMOJI[idx], cx, baseline, paint)
             }
         } else {
-            val cols = 8
+            val cols = gridCols
             val cellW = width / cols.toFloat()
             paint.textAlign = Paint.Align.CENTER
             paint.color = theme.text
-            paint.textSize = dp(29f)
+            val emojiSize = if (compactGrid) dp(24f) else dp(29f)
+            paint.textSize = emojiSize
             for (idx in emojis.indices) {
                 val r = idx / cols
                 val c = idx % cols
@@ -741,6 +801,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val cy = r * cellH + cellH / 2f
                 val baseline = cy - (paint.descent() + paint.ascent()) / 2f
                 canvas.drawText(emojis[idx], cx, baseline, paint)
+                // a tiny star marks his favorites in every tab
+                if (showFavoritesTab && emojis[idx] in emojiFavorites) {
+                    paint.textSize = dp(9f)
+                    canvas.drawText("⭐", cx + cellW / 2f - dp(8f), cy - cellH / 2f + dp(11f), paint)
+                    paint.textSize = emojiSize
+                }
             }
         }
         paint.textAlign = Paint.Align.LEFT
@@ -758,6 +824,22 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             canvas.drawRoundRect(rect, dp(2f), dp(2f), paint)
             paint.alpha = 255
         }
+        // press preview: a big look at the emoji under his finger
+        val held = downCellEmoji
+        if (held != null && toneBase == null && !scrollMoved) {
+            val bw = dp(84f)
+            val left = (width - bw) / 2f
+            val topP = headerH + dp(6f)
+            paint.color = theme.key
+            rect.set(left, topP, left + bw, topP + bw)
+            canvas.drawRoundRect(rect, dp(16f), dp(16f), paint)
+            paint.color = theme.text
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = dp(52f)
+            val baseline = topP + bw / 2f - (paint.descent() + paint.ascent()) / 2f
+            canvas.drawText(held, width / 2f, baseline, paint)
+            paint.textAlign = Paint.Align.LEFT
+        }
     }
 
     private fun drawTabs(canvas: Canvas) {
@@ -768,9 +850,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         for (t in 0 until n) {
             val glyph = when {
                 t == 0 -> "🕘"
+                showFavoritesTab && t == favTabIndex -> "⭐"
                 showKaomojiTab && t == kaomojiTabIndex -> "(ツ)"
                 showGifTab && t == gifTabIndex -> "GIF"
-                else -> EmojiData.CATEGORIES[t - 1].tabGlyph
+                else -> EmojiData.CATEGORIES[catIndex(t)].tabGlyph
             }
             if (t == tab) {
                 paint.color = theme.key
@@ -834,8 +917,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private fun drawClipboard(canvas: Canvas) {
         val acting = actionItem
+        val preview = previewItem
         if (acting != null) {
             drawActionHeader(canvas)
+        } else if (preview != null) {
+            drawHeaderBackTitle(canvas, "پیش‌نمایش")
+            drawClipPreview(canvas, preview)
+            return
         } else {
             drawHeaderBackTitle(canvas, "کلیپ‌بورد")
             paint.textAlign = Paint.Align.RIGHT
@@ -873,14 +961,29 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     paint.color = theme.text
                     paint.textSize = dp(15f)
                     paint.textAlign = Paint.Align.RIGHT
-                    val prefix = if (row.pinned) "📌 " else ""
-                    val maxW = width - dp(36f)
-                    var text = prefix + row.text.replace("\n", " ")
-                    while (text.length > 1 && paint.measureText(text) > maxW) {
-                        text = text.dropLast(1)
+                    val imgName = clipImageName(row.text)
+                    if (imgName != null) {
+                        val label = (if (row.pinned) "📌 " else "") + "🖼 تصویر کپی‌شده"
+                        canvas.drawText(label, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
+                        val bmp = clipThumb(imgName)
+                        if (bmp != null) {
+                            val side = clipRowH - dp(14f)
+                            val left = dp(14f)
+                            val t2 = top + dp(7f)
+                            srcRect.set(0, 0, bmp.width, bmp.height)
+                            rect.set(left, t2, left + side, t2 + side)
+                            canvas.drawBitmap(bmp, srcRect, rect, paint)
+                        }
+                    } else {
+                        val prefix = if (row.pinned) "📌 " else ""
+                        val maxW = width - dp(36f)
+                        var text = prefix + row.text.replace("\n", " ")
+                        while (text.length > 1 && paint.measureText(text) > maxW) {
+                            text = text.dropLast(1)
+                        }
+                        if (text.length < prefix.length + row.text.length) text += "…"
+                        canvas.drawText(text, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
                     }
-                    if (text.length < prefix.length + row.text.length) text += "…"
-                    canvas.drawText(text, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
                     paint.textAlign = Paint.Align.LEFT
                 }
             }
@@ -888,21 +991,67 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         drawPager(canvas, headerH + clipRowH * clipRowsPerPage, clipPage, clipPageCount())
     }
 
+    /** Word-wrapped full text of a clipboard item (long-press → مشاهده). */
+    private fun drawClipPreview(canvas: Canvas, text: String) {
+        paint.color = theme.text
+        paint.textSize = dp(15f)
+        paint.textAlign = Paint.Align.RIGHT
+        val maxW = width - dp(32f)
+        val lineH = dp(23f)
+        val maxLines = ((height - headerH - bottomBarH - dp(16f)) / lineH).toInt().coerceAtLeast(1)
+        var y = headerH + dp(28f)
+        var lines = 0
+        var line = ""
+        fun flush() {
+            canvas.drawText(line, width - dp(16f), y, paint)
+            y += lineH
+            lines++
+            line = ""
+        }
+        for (w in text.split(Regex("\\s+"))) {
+            if (w.isEmpty()) continue
+            val cand = if (line.isEmpty()) w else "$line $w"
+            if (paint.measureText(cand) > maxW && line.isNotEmpty()) {
+                flush()
+                if (lines >= maxLines) {
+                    line = ""
+                    break
+                }
+                line = w
+            } else {
+                line = cand
+            }
+        }
+        if (line.isNotEmpty() && lines < maxLines) flush()
+        paint.textAlign = Paint.Align.LEFT
+    }
+
     private fun drawActionHeader(canvas: Canvas) {
-        // three pills: pin/unpin, delete, cancel
-        val labels = listOf(
-            if (actionPinned) "📌 برداشتن سنجاق" else "📌 سنجاق‌کردن",
-            "🗑 حذف",
-            "✖ لغو",
-        )
-        val w = width / 3f
+        // pills: pin/unpin, [preview — text items only], delete, cancel
+        val item = actionItem
+        val hasPreview = item != null && clipImageName(item) == null
+        val labels = if (hasPreview) {
+            listOf(
+                if (actionPinned) "📌 برداشتن سنجاق" else "📌 سنجاق‌کردن",
+                "👁 مشاهده",
+                "🗑 حذف",
+                "✖ لغو",
+            )
+        } else {
+            listOf(
+                if (actionPinned) "📌 برداشتن سنجاق" else "📌 سنجاق‌کردن",
+                "🗑 حذف",
+                "✖ لغو",
+            )
+        }
+        val w = width / labels.size.toFloat()
         paint.textAlign = Paint.Align.CENTER
         labels.forEachIndexed { i, label ->
             paint.color = theme.key
             rect.set(w * i + dp(6f), dp(8f), w * (i + 1) - dp(6f), headerH - dp(8f))
             canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
             paint.color = theme.text
-            paint.textSize = dp(13.5f)
+            paint.textSize = if (hasPreview) dp(12.5f) else dp(13.5f)
             canvas.drawText(label, w * i + w / 2f, headerH / 2f + dp(5f), paint)
         }
         paint.textAlign = Paint.Align.LEFT
@@ -1209,7 +1358,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun emojiCellAt(x: Float, y: Float): String? {
         if (y < headerH || isKaomojiTab || isGifTab) return null
         if (y >= headerH + cellH * 5) return null
-        val cols = 8
+        val cols = gridCols
         val cellW = width / cols.toFloat()
         val c = (x / cellW).toInt().coerceIn(0, cols - 1)
         val r = ((y - headerH + emojiScrollY) / cellH).toInt()
@@ -1242,7 +1391,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 velocityTracker?.recycle()
                 velocityTracker = android.view.VelocityTracker.obtain()
                 velocityTracker?.addMovement(e)
-                if (mode == PanelMode.CLIPBOARD && actionItem == null) {
+                if (mode == PanelMode.CLIPBOARD && actionItem == null && previewItem == null) {
                     pendingItem = clipItemAt(e.x, e.y)
                     if (pendingItem != null) handler.postDelayed(longPress, 300)
                 }
@@ -1289,6 +1438,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 handler.removeCallbacks(toneRunnable)
                 toneBase = null
                 toneFired = false
+                favFired = false
                 downCellEmoji = null
                 pendingItem = null
                 scrollMoved = false
@@ -1337,7 +1487,20 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     performClick()
                     return true
                 }
+                if (mode == PanelMode.EMOJI && favFired) {
+                    favFired = false
+                    downCellEmoji = null
+                    performClick()
+                    return true
+                }
                 downCellEmoji = null
+                if (mode == PanelMode.CLIPBOARD && previewItem != null) {
+                    previewItem = null
+                    pendingItem = null
+                    invalidate()
+                    performClick()
+                    return true
+                }
                 val wasPending = pendingItem
                 pendingItem = null
                 if (actionItem == null && wasPending != null && clipItemAt(e.x, e.y) == wasPending) {
@@ -1374,7 +1537,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         }
         val emojis = currentEmojis()
         if (emojis.isEmpty()) return
-        val cols = 8
+        val cols = gridCols
         val cellW = width / cols.toFloat()
         val c = (x / cellW).toInt().coerceIn(0, cols - 1)
         val idx = r * cols + c
@@ -1420,14 +1583,27 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     }
 
     private fun handleTap(x: Float, y: Float) {
+        // clipboard preview: any tap goes back to the list
+        if (mode == PanelMode.CLIPBOARD && previewItem != null) {
+            previewItem = null
+            invalidate()
+            return
+        }
         // clipboard action-mode header
         if (mode == PanelMode.CLIPBOARD && actionItem != null) {
             if (y < headerH) {
                 val item = actionItem ?: return
-                when ((x / (width / 3f)).toInt().coerceIn(0, 2)) {
+                val hasPreview = clipImageName(item) == null
+                val n = if (hasPreview) 4 else 3
+                when ((x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)) {
                     0 -> onPinToggle?.invoke(item)
-                    1 -> onDeleteClip?.invoke(item)
-                    2 -> Unit
+                    1 -> if (hasPreview) {
+                        previewItem = item
+                    } else {
+                        onDeleteClip?.invoke(item)
+                    }
+                    2 -> if (hasPreview) onDeleteClip?.invoke(item)
+                    3 -> Unit
                 }
                 actionItem = null
                 invalidate()

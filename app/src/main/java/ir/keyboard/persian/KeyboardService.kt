@@ -185,16 +185,28 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             prefs.clipPinned = pinned
             pv.clipPinned = pinned
             pv.clipItems = pv.clipItems.filter { it != item }
+            clipImageName(item)?.let {
+                try {
+                    java.io.File(filesDir, "clips/$it").delete()
+                } catch (e: Exception) {
+                }
+            }
             pv.refreshData()
         }
         pv.onClipItem = { item ->
-            currentInputConnection?.commitText(item, 1)
             resetTap()
-            showKeyboard()
+            val imgName = clipImageName(item)
+            if (imgName != null) {
+                sendClipImage(imgName)
+            } else {
+                currentInputConnection?.commitText(item, 1)
+            }
+            if (!prefs.clipStay) showKeyboard()
         }
         pv.onClearHistory = {
             prefs.clipHistory = emptyList()
             pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
+            pruneClipImages() // stored images of cleared entries go too (pinned ones stay)
             pv.refreshData()
         }
         pv.onSearch = { if (pv.gifTabActive()) enterGifSearch() else enterSearch() }
@@ -358,6 +370,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.showGifTab = prefs.gifPanel
         pv.showSkinTones = prefs.skinTones
         pv.showSearchButton = prefs.emojiSearch
+        pv.showFavoritesTab = prefs.emojiFavoritesOn
+        pv.emojiFavorites = prefs.emojiFavorites
+        pv.compactGrid = prefs.emojiCompact
+        pv.onFavoriteToggle = { e ->
+            val favs = prefs.emojiFavorites
+            prefs.emojiFavorites =
+                if (e in favs) favs.filter { it != e } else (favs + e).takeLast(60)
+            pv.emojiFavorites = prefs.emojiFavorites
+        }
         chipView?.visibility = View.GONE
         if (mode == PanelMode.CLIPBOARD) {
             if (prefs.incognito || sessionPrivate) {
@@ -1251,10 +1272,127 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     /** Save the current clipboard content into the history (newest first, max 50). */
     private fun captureClip() {
         if (prefs.incognito || sessionPrivate) return
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clip = cm.primaryClip
+        if (prefs.clipSkipSensitive && clip != null && isSensitiveClip(clip)) return
+        if (captureClipImage(cm)) return
         val current = currentClipText() ?: return
         val history = prefs.clipHistory
         if (history.firstOrNull() == current) return
         prefs.clipHistory = (listOf(current) + history.filter { it != current }).take(50)
+    }
+
+    /** Clips the copying app marked sensitive (Android 13+), e.g. one-time codes and passwords. */
+    private fun isSensitiveClip(clip: android.content.ClipData): Boolean = try {
+        android.os.Build.VERSION.SDK_INT >= 33 &&
+            clip.description?.extras?.getBoolean(
+                android.content.ClipDescription.EXTRA_IS_SENSITIVE, false,
+            ) == true
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * If the clipboard holds an image, copy it into private storage and
+     * file it in the history (entry = CLIP_IMAGE_PREFIX + file name; the
+     * name is a hash of the bytes, so copying the same image twice files
+     * it once). The copy is downscaled — the panel shows a thumbnail and
+     * pasting sends this file.
+     */
+    private fun captureClipImage(cm: ClipboardManager): Boolean {
+        if (!prefs.clipImages) return false
+        return try {
+            val clip = cm.primaryClip ?: return false
+            if (clip.itemCount == 0) return false
+            val uri = clip.getItemAt(0)?.uri ?: return false
+            val mime = contentResolver.getType(uri) ?: return false
+            if (!mime.startsWith("image/")) return false
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return false
+            if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return false
+            val name = java.security.MessageDigest.getInstance("MD5")
+                .digest(bytes).joinToString("") { "%02x".format(it) } + ".jpg"
+            val dir = java.io.File(filesDir, "clips").apply { mkdirs() }
+            val file = java.io.File(dir, name)
+            if (!file.exists()) {
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: return false
+                val scale = minOf(1f, 1024f / maxOf(bmp.width, bmp.height))
+                val out = if (scale < 1f) {
+                    android.graphics.Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * scale).toInt().coerceAtLeast(1),
+                        (bmp.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                } else {
+                    bmp
+                }
+                java.io.FileOutputStream(file).use {
+                    out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it)
+                }
+            }
+            val entry = CLIP_IMAGE_PREFIX + name
+            val history = prefs.clipHistory
+            if (history.firstOrNull() != entry) {
+                prefs.clipHistory =
+                    (listOf(entry) + history.filter { it != entry }).take(50)
+            }
+            pruneClipImages()
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Delete stored clip images that are no longer in the history or pinned. */
+    private fun pruneClipImages() {
+        try {
+            val keep = (prefs.clipHistory + prefs.clipPinned)
+                .mapNotNull { clipImageName(it) }.toSet()
+            java.io.File(filesDir, "clips").listFiles()?.forEach { f ->
+                if (f.name !in keep) f.delete()
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Paste a stored clipboard image into the editor (same path as GIFs). */
+    private fun sendClipImage(name: String) {
+        val file = java.io.File(filesDir, "clips/$name")
+        if (!file.exists()) return
+        val info = currentInputEditorInfo
+        val conn = currentInputConnection
+        var sent = false
+        if (info != null && conn != null) {
+            try {
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    this, packageName + ".fileprovider", file,
+                )
+                try {
+                    grantUriPermission(
+                        info.packageName, uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (e: Exception) {
+                }
+                val content = androidx.core.view.inputmethod.InputContentInfoCompat(
+                    uri,
+                    android.content.ClipDescription("image", arrayOf("image/jpeg")),
+                    null,
+                )
+                sent = androidx.core.view.inputmethod.InputConnectionCompat
+                    .commitContent(conn, info, content, 0, null)
+            } catch (e: Exception) {
+                sent = false
+            }
+        }
+        if (!sent) {
+            android.widget.Toast.makeText(
+                this, "این برنامه تصویر از کلیپ‌بورد قبول نمی‌کند",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun mergedClipItems(): List<String> {
