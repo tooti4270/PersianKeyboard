@@ -13,20 +13,23 @@ import kotlin.math.min
 
 enum class PanelMode { EMOJI, CLIPBOARD }
 
+/** Actions of the toolbar strip shown above the keyboard. */
+enum class ToolbarAction { CLIPBOARD, EMOJI, CURSOR_LEFT, CURSOR_RIGHT, SETTINGS }
+
 /** The toolbar strip shown above the keyboard: clipboard, emoji, cursor keys, settings. */
 class ToolbarView(context: Context, private val theme: KbTheme) : View(context) {
 
-    var onClipboard: (() -> Unit)? = null
-    var onEmoji: (() -> Unit)? = null
-    var onCursorLeft: (() -> Unit)? = null
-    var onCursorRight: (() -> Unit)? = null
-    var onSettings: (() -> Unit)? = null
+    var onAction: ((ToolbarAction) -> Unit)? = null
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
     // five equal slots: clipboard, emoji, cursor-left, cursor-right, settings
     private val labels = listOf("📋", "😊", "‹", "›", "⚙")
+    private val actions = listOf(
+        ToolbarAction.CLIPBOARD, ToolbarAction.EMOJI,
+        ToolbarAction.CURSOR_LEFT, ToolbarAction.CURSOR_RIGHT, ToolbarAction.SETTINGS,
+    )
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(46f).toInt())
@@ -47,13 +50,8 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_UP) {
             val slot = width / labels.size.toFloat()
-            when ((e.x / slot).toInt().coerceIn(0, labels.size - 1)) {
-                0 -> onClipboard?.invoke()
-                1 -> onEmoji?.invoke()
-                2 -> onCursorLeft?.invoke()
-                3 -> onCursorRight?.invoke()
-                4 -> onSettings?.invoke()
-            }
+            val i = (e.x / slot).toInt().coerceIn(0, labels.size - 1)
+            onAction?.invoke(actions[i])
             performClick()
         }
         return true
@@ -81,7 +79,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     var onBack: (() -> Unit)? = null
     var onEmoji: ((String) -> Unit)? = null
-    var onPasteClip: ((String) -> Unit)? = null
+    var onClipItem: ((String) -> Unit)? = null
     var onClearHistory: (() -> Unit)? = null
     var onPinToggle: ((String) -> Unit)? = null
     var onDeleteClip: ((String) -> Unit)? = null
@@ -376,7 +374,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val wasPending = pendingItem
                 pendingItem = null
                 if (actionItem == null && wasPending != null && clipItemAt(e.x, e.y) == wasPending) {
-                    onPasteClip?.invoke(wasPending.text)
+                    onClipItem?.invoke(wasPending.text)
                     performClick()
                     return true
                 }

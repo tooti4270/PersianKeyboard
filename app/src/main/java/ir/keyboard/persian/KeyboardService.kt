@@ -68,9 +68,28 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
         val pv = PanelView(this, theme)
         pv.onBack = { showKeyboard() }
+        pv.emojiRecents = prefs.emojiRecents
+        pv.clipPinned = prefs.clipPinned
         pv.onEmoji = { emoji ->
             currentInputConnection?.commitText(emoji, 1)
             resetTap()
+            prefs.emojiRecents = (listOf(emoji) + prefs.emojiRecents.filter { it != emoji }).take(40)
+            pv.emojiRecents = prefs.emojiRecents
+        }
+        pv.onPinToggle = { item ->
+            val pinned = prefs.clipPinned.toMutableList()
+            if (item in pinned) pinned.remove(item) else pinned.add(0, item)
+            prefs.clipPinned = pinned
+            pv.clipPinned = pinned
+            pv.refreshData()
+        }
+        pv.onDeleteClip = { item ->
+            prefs.clipHistory = prefs.clipHistory.filter { it != item }
+            val pinned = prefs.clipPinned.filter { it != item }
+            prefs.clipPinned = pinned
+            pv.clipPinned = pinned
+            pv.clipItems = pv.clipItems.filter { it != item }
+            pv.refreshData()
         }
         pv.onClipItem = { item ->
             currentInputConnection?.commitText(item, 1)
@@ -80,7 +99,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.onClearHistory = {
             prefs.clipHistory = emptyList()
             pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
-            pv.invalidate()
+            pv.refreshData()
         }
         panelView = pv
     }
@@ -149,6 +168,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (mode == PanelMode.CLIPBOARD) {
             captureClip()
             pv.clipItems = mergedClipItems()
+            pv.clipPinned = prefs.clipPinned
+        }
+        if (mode == PanelMode.EMOJI) {
+            pv.emojiRecents = prefs.emojiRecents
         }
         pv.showMode(mode)
         panelShown = true
@@ -173,12 +196,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         null
     }
 
-    /** Save the current clipboard content into the history (newest first, max 20). */
+    /** Save the current clipboard content into the history (newest first, max 50). */
     private fun captureClip() {
         val current = currentClipText() ?: return
         val history = prefs.clipHistory
         if (history.firstOrNull() == current) return
-        prefs.clipHistory = (listOf(current) + history.filter { it != current }).take(20)
+        prefs.clipHistory = (listOf(current) + history.filter { it != current }).take(50)
     }
 
     private fun mergedClipItems(): List<String> {
