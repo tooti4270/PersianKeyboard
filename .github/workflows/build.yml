@@ -26,7 +26,8 @@ jobs:
         run: gradle assembleRelease -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }}
 
       - name: Write version.json
-        run: printf '{"versionCode": %s, "versionName": "1.0.%s"}' "${{ github.run_number }}" "${{ github.run_number }}" > version.json
+        run: |
+          printf '{"versionCode": %s, "versionName": "1.0.%s"}' "${{ github.run_number }}" "${{ github.run_number }}" > version.json
 
       - name: Prepare APK
         run: cp app/build/outputs/apk/release/app-release.apk PersianKeyboard.apk
