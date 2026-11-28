@@ -76,6 +76,60 @@ object Themes {
         ThemeDef("gold", "طلایی", t(0xFF211A05, 0xFF382D0A, 0xFF2C2408, 0xFF4A3D10, 0xFFFBF3D9, 0xFFBFA95E, 0xFFD9A92B)),
     )
 
+    /** Material You: a theme built from the phone's own system colors (Android 12+). */
+    fun dynamicFrom(ctx: android.content.Context): KbTheme {
+        val night = ctx.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        if (android.os.Build.VERSION.SDK_INT < 31) return if (night) KbTheme.DARK else KbTheme.LIGHT
+        return try {
+            val r = ctx.resources
+            fun c(id: Int) = r.getColor(id, ctx.theme)
+            if (night) {
+                KbTheme(
+                    background = c(android.R.color.system_neutral1_900),
+                    key = c(android.R.color.system_neutral1_800),
+                    fnKey = c(android.R.color.system_neutral1_900),
+                    pressed = c(android.R.color.system_neutral1_700),
+                    text = c(android.R.color.system_neutral1_50),
+                    hint = c(android.R.color.system_neutral1_400),
+                    shadow = 0x99000000.toInt(),
+                    primary = c(android.R.color.system_accent1_200),
+                )
+            } else {
+                KbTheme(
+                    background = c(android.R.color.system_neutral1_100),
+                    key = c(android.R.color.system_neutral1_0),
+                    fnKey = c(android.R.color.system_accent1_100),
+                    pressed = c(android.R.color.system_neutral1_200),
+                    text = c(android.R.color.system_neutral1_900),
+                    hint = c(android.R.color.system_neutral1_500),
+                    shadow = 0x22000000,
+                    primary = c(android.R.color.system_accent1_600),
+                )
+            }
+        } catch (e: Exception) {
+            if (night) KbTheme.DARK else KbTheme.LIGHT
+        }
+    }
+
+    /** The user's own two-color gradient theme from شخصی‌سازی. */
+    fun gradient(a: Int, b: Int, key: Int): KbTheme {
+        val bg = if (a != 0) a else 0xFF0F2027.toInt()
+        val bg2 = if (b != 0) b else 0xFF2C5364.toInt()
+        val k = if (key != 0) key else 0x2EFFFFFF
+        val lum = 0.299 * android.graphics.Color.red(bg) +
+            0.587 * android.graphics.Color.green(bg) +
+            0.114 * android.graphics.Color.blue(bg)
+        val text = if (lum > 150) 0xFF141416.toInt() else 0xFFFFFFFF.toInt()
+        val hint = (text and 0x00FFFFFF) or 0xA6000000.toInt()
+        return KbTheme(
+            background = bg, key = k, fnKey = k, pressed = 0x55FFFFFF,
+            text = text, hint = hint, shadow = 0x33000000,
+            primary = 0xFF64D2FF.toInt(), keyRadius = 11f, shadowDp = 1f, bgEnd = bg2,
+        )
+    }
+
     fun byId(id: String): KbTheme? =
         ALL.firstOrNull { it.id == id }?.theme
             ?: ClinkThemes.ALL.firstOrNull { it.id == id }?.theme

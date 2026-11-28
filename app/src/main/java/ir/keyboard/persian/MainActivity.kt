@@ -223,6 +223,8 @@ class MainActivity : Activity() {
             addView(switchRow("دوضربه برای حرف دوم", "دوبار زدن روی یک حرف، جفتش را تایپ می‌کند (ص ص ← ض)", prefs.doubleTapAlt) { prefs.doubleTapAlt = it })
             addView(switchRow("تصحیح خودکار", "موقع فاصله‌زدن، کلمهٔ اشتباه با نزدیک‌ترین کلمهٔ درست جایگزین می‌شود", prefs.autoCorrect) { prefs.autoCorrect = it })
             addView(divider())
+            addView(switchRow("غلط‌یاب مجاورتی", "اگر انگشتت بخورد به کلید کناری، از روی چیدمان کلیدها کلمهٔ درست را حدس می‌زند (با تصحیح خودکار کار می‌کند)", prefs.smartCorrect) { prefs.smartCorrect = it })
+            addView(divider())
             addView(switchRow("پاک‌کردن با کشیدن", "از دکمه حذف به چپ بکش تا متن بیشتری پاک شود", prefs.dragDelete) { prefs.dragDelete = it })
             addView(divider())
             addView(switchRow("اصلاح فاصله‌گذاری", "نقطه و ویرگول خودکار سر جایشان می‌نشینند", prefs.autoSpacing) { prefs.autoSpacing = it })
@@ -245,6 +247,14 @@ class MainActivity : Activity() {
             addView(switchRow("دکمه واگرد", "برگرداندن متنی که پاک شده (در پنل ویرایش)", prefs.undoButton) { prefs.undoButton = it })
             addView(divider())
             addView(switchRow("حالت ناشناس", "نه کلیپ‌بورد ذخیره شود نه ایموجی‌های اخیر", prefs.incognito) { prefs.incognito = it })
+            addView(divider())
+            addView(switchRow("حریم خصوصی فیلد رمز", "داخل کادرهای رمز: کلیپ‌بورد ذخیره نمی‌شود و تصحیح خودکار خاموش می‌شود", prefs.passwordPrivacy) { prefs.passwordPrivacy = it })
+            addView(divider())
+            addView(switchRow("ترک‌پد روی فاصله", "انگشت را روی دکمهٔ فاصله بکش تا مکان‌نما جابه‌جا شود (جای سوایپ تعویض زبان را می‌گیرد؛ نگه‌داشتن فاصله همچنان زبان را عوض می‌کند)", prefs.spaceTrackpad) { prefs.spaceTrackpad = it })
+            addView(divider())
+            addView(switchRow("تاریخ و ساعت شمسی", "دکمه‌های درج تاریخ امروز و ساعت در پنل ویرایش", prefs.dateTimeInsert) { prefs.dateTimeInsert = it })
+            addView(divider())
+            addView(switchRow("اصلاح‌گر متن", "دکمهٔ «اصلاح متن» در پنل ویرایش: ی و ک عربی، نیم‌فاصله و فاصله‌گذاری متن انتخاب‌شده را تمیز می‌کند", prefs.textFixer) { prefs.textFixer = it })
             addView(divider())
             addView(switchRow("حالت یک‌دستی", "کیبورد کوچک شود و به یک سمت بچسبد", prefs.oneHanded) { prefs.oneHanded = it })
             val sideGroup = RadioGroup(this@MainActivity).apply { orientation = RadioGroup.HORIZONTAL }
@@ -343,6 +353,27 @@ class MainActivity : Activity() {
             })
         })
 
+        root.addView(section("تم گرادیانی من"))
+        root.addView(card().apply {
+            addView(colorRow("شروع گرادیان", prefs.gradA) { prefs.gradA = it; showCustomize() })
+            addView(divider())
+            addView(colorRow("پایان گرادیان", prefs.gradB) { prefs.gradB = it; showCustomize() })
+            addView(divider())
+            addView(colorRow("کلیدها", prefs.gradKey) { prefs.gradKey = it; showCustomize() })
+            addView(row().apply {
+                addView(actionButton("استفاده از تم گرادیانی") {
+                    prefs.theme = "gradient"
+                    Toast.makeText(this@MainActivity, "تم گرادیانی فعال شد ✓", Toast.LENGTH_SHORT).show()
+                })
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "دایرهٔ خالی یعنی مقدار پیش‌فرض. پیش‌نمایشش در صفحهٔ تم‌ها، کارت «گرادیان من» است."
+                textSize = 12f
+                setTextColor(colSub)
+                setPadding(0, dp(8), 0, 0)
+            })
+        })
+
         root.addView(section("بازنشانی"))
         root.addView(card().apply {
             addView(actionButton("حذف همهٔ شخصی‌سازی‌ها") {
@@ -391,6 +422,12 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun loadTf(path: String): android.graphics.Typeface? = try {
+        android.graphics.Typeface.createFromAsset(assets, path)
+    } catch (e: Exception) {
+        null
+    }
+
     private fun pickImage(requestCode: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -432,7 +469,50 @@ class MainActivity : Activity() {
             setTextColor(colSub)
             setPadding(dp(4), 0, dp(4), dp(8))
         })
-        val options = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name } +
+        root.addView(section("فونت حروف کلیدها"))
+        root.addView(card().apply {
+            val fonts = listOf(
+                "default" to "پیش‌فرض سیستم",
+                "vazir" to "وزیرمتن",
+                "shabnam" to "شبنم",
+                "sahel" to "ساحل",
+                "samim" to "صمیم",
+            )
+            fonts.forEachIndexed { i, (id, name) ->
+                if (i > 0) addView(divider())
+                addView(row().apply {
+                    isClickable = true
+                    setOnClickListener {
+                        prefs.keyFont = id
+                        showThemes()
+                    }
+                    addView(TextView(this@MainActivity).apply {
+                        text = (if (prefs.keyFont == id) "✓ " else "") + name
+                        textSize = 15f
+                        setTextColor(if (prefs.keyFont == id) colAccent else colText)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "ابجد هوز ۱۲۳"
+                        textSize = 15f
+                        setTextColor(colSub)
+                        typeface = when (id) {
+                            "vazir" -> loadTf("fonts/vazirmatn.ttf")
+                            "shabnam" -> loadTf("fonts/shabnam.ttf")
+                            "sahel" -> loadTf("fonts/sahel.ttf")
+                            "samim" -> loadTf("fonts/samim.ttf")
+                            else -> null
+                        }
+                    })
+                })
+            }
+        })
+        root.addView(section("تم‌ها"))
+        val options = listOf(
+            "system" to "مطابق سیستم",
+            "dynamic" to "هماهنگ با گوشی",
+            "gradient" to "گرادیان من",
+        ) + Themes.ALL.map { it.id to it.name } +
             ClinkThemes.ALL.map { it.id to it.name }
         for (pair in options.chunked(2)) {
             val r = row()
@@ -454,7 +534,11 @@ class MainActivity : Activity() {
 
     /** A gallery card for one theme: a live mini-keyboard preview in its colors. */
     private fun themeCard(id: String, name: String): View {
-        val t = Themes.byId(id) ?: KbTheme.LIGHT
+        val t = when (id) {
+            "dynamic" -> Themes.dynamicFrom(this)
+            "gradient" -> Themes.gradient(prefs.gradA, prefs.gradB, prefs.gradKey)
+            else -> Themes.byId(id) ?: KbTheme.LIGHT
+        }
         val c = card()
         c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             setMargins(dp(4), dp(4), dp(4), dp(4))

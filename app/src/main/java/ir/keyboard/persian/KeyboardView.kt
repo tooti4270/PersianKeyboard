@@ -37,6 +37,7 @@ class KeyboardView(context: Context) : View(context) {
         fun onKey(key: Key, useAlt: Boolean)
         fun onDeleteChars(count: Int) {}
         fun onGlide(chars: List<String>) {}
+        fun onCursorMove(steps: Int, rtl: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -188,6 +189,7 @@ class KeyboardView(context: Context) : View(context) {
     private var activePointerId = -1
     private var consumed = false
     private var downX = 0f
+    private var trackpadSteps = 0
     private var downY = 0f
     private val glideSeq = mutableListOf<KeyBox>()
     private var backDragDeleted = 0
@@ -537,6 +539,21 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val i = e.findPointerIndex(activePointerId)
                 val current = activeBox
+                // space trackpad: dragging on space moves the text cursor
+                if (i >= 0 && current != null && current.key.type == KeyType.SPACE &&
+                    prefs.spaceTrackpad
+                ) {
+                    val steps = ((e.getX(i) - downX) / dp(16f)).toInt()
+                    if (steps != trackpadSteps) {
+                        val d = steps - trackpadSteps
+                        trackpadSteps = steps
+                        consumed = true
+                        handler.removeCallbacks(longPress)
+                        previewBox = null
+                        listener?.onCursorMove(d, lang == Lang.FA)
+                    }
+                    return true
+                }
                 // swipe on the space bar switches language (the ‹ › hints on it)
                 if (i >= 0 && current != null && !consumed && current.key.type == KeyType.SPACE) {
                     val dx = e.getX(i) - downX
@@ -598,6 +615,7 @@ class KeyboardView(context: Context) : View(context) {
         activePointerId = pointerId
         downX = x
         downY = y
+        trackpadSteps = 0
         consumed = false
         longPressed = false
         previewAlt = false

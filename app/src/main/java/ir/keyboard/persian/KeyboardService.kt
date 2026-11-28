@@ -42,12 +42,32 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var lastCommitted: String? = null
     private var lastCommitTime = 0L
 
-    private val persianTypeface: Typeface by lazy {
-        loadFont("fonts/persian.ttf") ?: Typeface.create("sans-serif", Typeface.NORMAL)
-    }
     private val englishTypeface: Typeface by lazy {
         loadFont("fonts/english.ttf") ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+
+    private var fontCacheId: String? = null
+    private var fontCacheTf: Typeface? = null
+
+    /** The user's chosen key font (وزیرمتن/شبنم/ساحل/صمیم), or the system font. */
+    private fun faTypeface(): Typeface {
+        val id = prefs.keyFont
+        if (fontCacheId == id && fontCacheTf != null) return fontCacheTf!!
+        val path = when (id) {
+            "vazir" -> "fonts/vazirmatn.ttf"
+            "shabnam" -> "fonts/shabnam.ttf"
+            "sahel" -> "fonts/sahel.ttf"
+            "samim" -> "fonts/samim.ttf"
+            else -> null
+        }
+        val tf = path?.let { loadFont(it) } ?: Typeface.create("sans-serif", Typeface.NORMAL)
+        fontCacheId = id
+        fontCacheTf = tf
+        return tf
+    }
+
+    /** True while typing in a password field with حریم خصوصی فیلد رمز on. */
+    private var sessionPrivate = false
 
     override fun onCreate() {
         super.onCreate()
@@ -123,7 +143,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.onEmoji = { emoji ->
             currentInputConnection?.commitText(emoji, 1)
             resetTap()
-            if (!prefs.incognito) {
+            if (!prefs.incognito && !sessionPrivate) {
                 prefs.emojiRecents = (listOf(emoji) + prefs.emojiRecents.filter { it != emoji }).take(40)
                 pv.emojiRecents = prefs.emojiRecents
             }
@@ -166,6 +186,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         panelView = pv
     }
 
+    override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        val it = info?.inputType ?: 0
+        val variation = it and android.text.InputType.TYPE_MASK_VARIATION
+        val cls = it and android.text.InputType.TYPE_MASK_CLASS
+        sessionPrivate = prefs.passwordPrivacy && (
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                (cls == android.text.InputType.TYPE_CLASS_NUMBER &&
+                    variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            )
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         symbols = false
@@ -176,7 +210,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         // clipboard suggestion chip (only for a clip not suggested/dismissed before)
         val chip = chipView
         if (chip != null) {
-            val cur = if (prefs.clipSuggestion && !prefs.incognito) currentClipText() else null
+            val cur = if (prefs.clipSuggestion && !prefs.incognito && !sessionPrivate) currentClipText() else null
             if (cur != null && cur != lastClipSuggested) {
                 chip.text = cur
                 chip.visibility = View.VISIBLE
@@ -195,8 +229,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun currentTheme(): KbTheme {
         var theme: KbTheme? = null
-        if (prefs.theme != "system") {
-            theme = Themes.byId(prefs.theme)
+        when (prefs.theme) {
+            "system" -> Unit
+            "dynamic" -> theme = Themes.dynamicFrom(this)
+            "gradient" -> theme = Themes.gradient(prefs.gradA, prefs.gradB, prefs.gradKey)
+            else -> theme = Themes.byId(prefs.theme)
         }
         if (theme == null) {
             val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -232,7 +269,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             lang = lang,
             symbols = symbols,
             shiftState = shift,
-            typeface = if (lang == Lang.FA) persianTypeface else englishTypeface,
+            typeface = if (lang == Lang.FA || prefs.keyFont == "vazir") faTypeface() else englishTypeface,
         )
     }
 
@@ -260,7 +297,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.showSearchButton = prefs.emojiSearch
         chipView?.visibility = View.GONE
         if (mode == PanelMode.CLIPBOARD) {
-            if (prefs.incognito) {
+            if (prefs.incognito || sessionPrivate) {
                 pv.clipItems = emptyList()
                 pv.clipPinned = emptyList()
                 pv.incognitoNote = true
@@ -397,7 +434,53 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
      * dictionary and a same-first-letter dictionary word is within a tiny edit
      * distance (fat-finger typos). Words with ZWNJ, digits or all-caps are left alone.
      */
+    private var neighborCache: Map<Char, List<Char>> = emptyMap()
+    private var neighborCacheLang: Lang? = null
+
+    /** Chars sitting next to each key on the current layout (fat-finger map). */
+    private fun neighborMap(forLang: Lang): Map<Char, List<Char>> {
+        if (neighborCacheLang == forLang && neighborCache.isNotEmpty()) return neighborCache
+        val rows = Layouts.get(forLang, false)
+        val grid = rows.map { row -> row.keys.map { it.label } }
+        val map = mutableMapOf<Char, MutableList<Char>>()
+        for (r in grid.indices) {
+            for (c in grid[r].indices) {
+                val label = grid[r][c]
+                if (label.length != 1) continue
+                val ch = label[0]
+                val list = map.getOrPut(ch) { mutableListOf() }
+                for (dr in -1..1) {
+                    for (dc in -1..1) {
+                        if (dr == 0 && dc == 0) continue
+                        val other = grid.getOrNull(r + dr)?.getOrNull(c + dc)
+                        if (other != null && other.length == 1 && other[0] != ch) {
+                            if (!list.contains(other[0])) list.add(other[0])
+                        }
+                    }
+                }
+            }
+        }
+        neighborCache = map
+        neighborCacheLang = forLang
+        return map
+    }
+
+    /** Fix a word by swapping one letter for a neighbouring key's letter. */
+    private fun proximityFix(probe: String, dict: List<String>): String? {
+        val neighbors = neighborMap(lang)
+        val dictSet = if (dict is java.util.HashSet<*>) dict else dict.toHashSet()
+        for (i in probe.indices) {
+            val options = neighbors[probe[i]] ?: continue
+            for (alt in options) {
+                val cand = probe.substring(0, i) + alt + probe.substring(i + 1)
+                if (dictSet.contains(cand)) return cand
+            }
+        }
+        return null
+    }
+
     private fun tryAutoCorrect(ic: InputConnection) {
+        if (sessionPrivate) return
         try {
             val word = currentWord()
             if (word.length < 3) return
@@ -427,7 +510,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     if (d == 1) break
                 }
             }
-            val fix = best ?: return
+            var fix = best
+            if (fix == null && prefs.smartCorrect) {
+                fix = proximityFix(probe, dict)
+            }
+            if (fix == null) return
             ic.deleteSurroundingText(word.length, 0)
             val out = if (lang == Lang.EN && word.first().isUpperCase()) {
                 fix.replaceFirstChar { it.uppercase() }
@@ -465,6 +552,18 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (prefs.voiceInput) items += "🎤 تایپ صوتی" to { startVoiceInput() }
         if (prefs.undoButton) items += "↩ واگرد" to { doUndo() }
         if (prefs.calculator) items += "🧮 ماشین‌حساب" to { showPanel(PanelMode.CALC) }
+        if (prefs.dateTimeInsert) {
+            items += "📅 تاریخ امروز" to {
+                currentInputConnection?.commitText(Jalali.todayLong(), 1)
+            }
+            items += "🗓 تاریخ عددی" to {
+                currentInputConnection?.commitText(Jalali.todayNumeric(), 1)
+            }
+            items += "🕐 ساعت" to {
+                currentInputConnection?.commitText(Jalali.nowTime(), 1)
+            }
+        }
+        if (prefs.textFixer) items += "✨ اصلاح متن" to { fixSelectedText() }
         items += "انتخاب همه" to { currentInputConnection?.performContextMenuAction(android.R.id.selectAll) }
         items += "کپی" to { currentInputConnection?.performContextMenuAction(android.R.id.copy) }
         items += "برش" to { currentInputConnection?.performContextMenuAction(android.R.id.cut) }
@@ -478,6 +577,46 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         items += "حذف کلمه" to { deleteWord() }
         pv.editButtons = items.map { it.first }
         editActions = items.map { it.second }
+    }
+
+    /** Clean up the selected text in place (needs a selection). */
+    private fun fixSelectedText() {
+        val ic = currentInputConnection ?: return
+        val sel = try {
+            ic.getSelectedText(0)?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        if (sel.isNullOrEmpty()) {
+            android.widget.Toast.makeText(
+                this, "اول بخشی از متن را انتخاب کن", android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        val fixed = TextFixer.fix(sel)
+        if (fixed != sel) ic.commitText(fixed, 1)
+    }
+
+    override fun onCursorMove(steps: Int, rtl: Boolean) {
+        val ic = currentInputConnection ?: return
+        if (steps == 0) return
+        val et = try {
+            ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+        } catch (e: Exception) {
+            null
+        }
+        if (et?.text != null) {
+            val cur = et.selectionStart.coerceAtLeast(0)
+            val target = (cur + if (rtl) -steps else steps).coerceIn(0, et.text.length)
+            if (target != cur) ic.setSelection(target, target)
+        } else {
+            val code = if (steps > 0) {
+                KeyEvent.KEYCODE_DPAD_RIGHT
+            } else {
+                KeyEvent.KEYCODE_DPAD_LEFT
+            }
+            repeat(kotlin.math.abs(steps).coerceAtMost(30)) { sendDownUpKeyEvents(code) }
+        }
     }
 
     private fun doUndo() {
@@ -629,7 +768,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     /** Save the current clipboard content into the history (newest first, max 50). */
     private fun captureClip() {
-        if (prefs.incognito) return
+        if (prefs.incognito || sessionPrivate) return
         val current = currentClipText() ?: return
         val history = prefs.clipHistory
         if (history.firstOrNull() == current) return

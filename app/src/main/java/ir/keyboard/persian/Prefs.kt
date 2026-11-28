@@ -207,6 +207,74 @@ class Prefs(context: Context) {
         get() = sp.getString("key_sound_pack", "mxblue") ?: "mxblue"
         set(v) = sp.edit().putString("key_sound_pack", v).apply()
 
+    /** Smart autocorrect: guess fixes from neighbouring keys on the layout. */
+    var smartCorrect: Boolean
+        get() = sp.getBoolean("smart_correct", false)
+        set(v) = sp.edit().putBoolean("smart_correct", v).apply()
+
+    /** Key letter font: default | vazir | shabnam | sahel | samim. */
+    var keyFont: String
+        get() = sp.getString("key_font", "default") ?: "default"
+        set(v) = sp.edit().putString("key_font", v).apply()
+
+    /** User gradient theme colors (0 = built-in default). */
+    var gradA: Int
+        get() = sp.getInt("grad_a", 0)
+        set(v) = sp.edit().putInt("grad_a", v).apply()
+
+    var gradB: Int
+        get() = sp.getInt("grad_b", 0)
+        set(v) = sp.edit().putInt("grad_b", v).apply()
+
+    var gradKey: Int
+        get() = sp.getInt("grad_key", 0)
+        set(v) = sp.edit().putInt("grad_key", v).apply()
+
+    /** Edit-panel buttons for today's Jalali date and the current time. */
+    var dateTimeInsert: Boolean
+        get() = sp.getBoolean("datetime_insert", false)
+        set(v) = sp.edit().putBoolean("datetime_insert", v).apply()
+
+    /** Edit-panel button that cleans up messy Persian text. */
+    var textFixer: Boolean
+        get() = sp.getBoolean("text_fixer", false)
+        set(v) = sp.edit().putBoolean("text_fixer", v).apply()
+
+    /** Dragging on the space bar moves the cursor instead of switching language. */
+    var spaceTrackpad: Boolean
+        get() = sp.getBoolean("space_trackpad", false)
+        set(v) = sp.edit().putBoolean("space_trackpad", v).apply()
+
+    /** In password fields: no clipboard capture, suggestions or autocorrect. */
+    var passwordPrivacy: Boolean
+        get() = sp.getBoolean("password_privacy", false)
+        set(v) = sp.edit().putBoolean("password_privacy", v).apply()
+
+    /** GIF tab inside the emoji panel (Tenor). */
+    var gifPanel: Boolean
+        get() = sp.getBoolean("gif_panel", false)
+        set(v) = sp.edit().putBoolean("gif_panel", v).apply()
+
+    /** The user's own free Tenor API key (GIF search needs one). */
+    var gifKey: String
+        get() = sp.getString("gif_key", "") ?: ""
+        set(v) = sp.edit().putString("gif_key", v).apply()
+
+    /** Translate tool in the toolbar (selection -> translation panel). */
+    var translateTool: Boolean
+        get() = sp.getBoolean("translate_tool", false)
+        set(v) = sp.edit().putBoolean("translate_tool", v).apply()
+
+    /** Ask for the device lock when opening the app / the clipboard panel. */
+    var appLock: Boolean
+        get() = sp.getBoolean("app_lock", false)
+        set(v) = sp.edit().putBoolean("app_lock", v).apply()
+
+    /** Epoch ms until which the app/clipboard stay unlocked after a lock check. */
+    var unlockedUntil: Long
+        get() = sp.getLong("unlocked_until", 0L)
+        set(v) = sp.edit().putLong("unlocked_until", v).apply()
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")
