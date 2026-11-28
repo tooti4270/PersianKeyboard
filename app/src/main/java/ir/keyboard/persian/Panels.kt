@@ -267,7 +267,23 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     var clipItems: List<String> = emptyList()
     var clipPinned: List<String> = emptyList()
+
     var emojiRecents: List<String> = emptyList()
+        set(v) {
+            field = v
+            // Outside the emoji panel the shown grid stays in sync; while
+            // the panel is open it must NOT follow these updates (below).
+            if (mode != PanelMode.EMOJI) recentsShown = v
+        }
+
+    /**
+     * The Recents grid as actually drawn and hit-tested. It is a snapshot,
+     * refreshed only when the panel opens or the Recents tab is re-entered:
+     * the stored list re-sorts most-recent-first on EVERY tap, and if the
+     * grid followed it live, the emoji under his finger would jump away
+     * mid-typing — tapping ❤️ then 🙏 by position produced 🙏🙏 instead.
+     */
+    private var recentsShown: List<String> = emptyList()
 
     var showKaomojiTab: Boolean = false
     var showGifTab: Boolean = false
@@ -407,6 +423,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     fun showMode(m: PanelMode) {
         mode = m
+        recentsShown = emojiRecents // freeze the Recents order for this visit
         // the kaomoji/GIF tabs move or vanish with their toggles; a stale
         // index past the end crashed currentEmojis() (CATEGORIES[tab - 1])
         val maxTab = when {
@@ -450,7 +467,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     // ------------------------------------------------------------- emoji data
 
     private fun currentEmojis(): List<String> =
-        if (tab == 0) emojiRecents else EmojiData.CATEGORIES[tab - 1].emojis
+        if (tab == 0) recentsShown else EmojiData.CATEGORIES[tab - 1].emojis
 
     private val kaomojiTabIndex get() = EmojiData.CATEGORIES.size + 1
     private val isKaomojiTab get() = showKaomojiTab && tab == kaomojiTabIndex
@@ -1446,6 +1463,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val t = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
                 if (t != tab) {
                     tab = t
+                    if (t == 0) recentsShown = emojiRecents // re-entering Recents: refresh the snapshot
                     page = 0
                     emojiScrollY = 0f
                     stopFling()
