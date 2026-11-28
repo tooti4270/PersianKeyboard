@@ -90,6 +90,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         return rootView!!
     }
 
+    /**
+     * Games (PUBG and friends) run landscape, where Android otherwise
+     * switches the IME into fullscreen extract mode and splits the screen
+     * between a separate text area and the keyboard — the "keyboard broke
+     * into pieces / shrank" behaviour of cheap keyboards. Never allow it:
+     * the keyboard always stays a normal bottom sheet.
+     */
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
     private fun buildViews() {
         val theme = currentTheme()
         builtTheme = theme
@@ -247,6 +256,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refresh()
+        // rotation (e.g. entering a landscape game) must re-measure the
+        // whole input area, not just redraw it at the old size
+        rootView?.requestLayout()
+        panelView?.requestLayout()
     }
 
     private fun currentTheme(): KbTheme {
@@ -927,7 +940,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun applyLayoutMode() {
         val root = rootView ?: return
-        val w = resources.displayMetrics.widthPixels
+        // the IME window's own width (in split-screen it is NOT the display's)
+        val w = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
         var left = 0
         var right = 0
         var bottom = 0

@@ -442,7 +442,9 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.DASHBOARD -> headerH + dp(288f) + pagerH + bottomBarH
             PanelMode.TRANSLATE -> headerH + dp(224f) + bottomBarH
         }
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
+        var w = MeasureSpec.getSize(widthMeasureSpec)
+        if (w <= 0) w = resources.displayMetrics.widthPixels
+        setMeasuredDimension(w, h.toInt())
     }
 
     // ------------------------------------------------------------- emoji data

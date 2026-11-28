@@ -280,8 +280,24 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun rowHeight(row: Row) = if (row.short) shortKeyH else keyH
 
+    /**
+     * Vertical scale: the user's height setting, shortened in landscape —
+     * a portrait-height keyboard would swallow most of a landscape game
+     * screen. onMeasure and layoutKeys must use this same value.
+     */
+    private fun heightScale(): Float {
+        val base = prefs.heightPercent / 100f
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        return if (landscape) base * 0.8f else base
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
+        var width = MeasureSpec.getSize(widthMeasureSpec)
+        // some game overlays measure the input view with an empty (0 or
+        // UNSPECIFIED) width spec; a 0-width keyboard renders as nothing —
+        // or as a tiny strip once the window forces its own size on it
+        if (width <= 0) width = resources.displayMetrics.widthPixels
         // only part of the nav-bar inset is kept as bottom clearance, so the
         // keyboard sits tighter to the bottom edge (Ali asked to compact it upward)
         var height = padTop + padBottom + (bottomInset * 0.35f).toInt()
@@ -289,8 +305,7 @@ class KeyboardView(context: Context) : View(context) {
             height += rowHeight(row)
             if (i > 0) height += rowGap
         }
-        val scale = prefs.heightPercent / 100f
-        setMeasuredDimension(width, (height * scale).toInt())
+        setMeasuredDimension(width, (height * heightScale()).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -313,7 +328,7 @@ class KeyboardView(context: Context) : View(context) {
         if (width == 0) return
         // the same scale onMeasure applies to the view height must apply to the
         // layout too, or the bottom rows sink below the visible area
-        val scale = prefs.heightPercent / 100f
+        val scale = heightScale()
         var y = padTop * scale
         rows.forEachIndexed { i, row ->
             if (i > 0) y += rowGap * scale
@@ -334,6 +349,9 @@ class KeyboardView(context: Context) : View(context) {
     // ---------------------------------------------------------------- drawing
 
     override fun onDraw(canvas: Canvas) {
+        // safety net: if a size change was ever missed (window handed to a
+        // game, split-screen transitions), never draw an empty keyboard
+        if (boxes.isEmpty() && width > 0) layoutKeys()
         ensureImages()
         val bg = bgBmp
         if (bg != null) {
