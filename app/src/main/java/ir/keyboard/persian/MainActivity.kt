@@ -183,7 +183,7 @@ class MainActivity : Activity() {
             }
             addView(updateNotesView)
             updateButton = actionButton("بررسی به‌روزرسانی") { onUpdateButton() }
-            addView(updateButton)
+            addView(row().apply { addView(updateButton) })
             addView(switchRow(
                 "بررسی خودکار", "هر بار که برنامه باز شود، نسخهٔ جدید چک شود",
                 prefs.autoUpdateCheck
@@ -487,13 +487,21 @@ class MainActivity : Activity() {
 
         root.addView(section("بازنشانی"))
         root.addView(card().apply {
-            addView(actionButton("حذف همهٔ شخصی‌سازی‌ها") {
-                prefs.customBg = 0
-                prefs.customKey = 0
-                prefs.customText = 0
-                prefs.customBgImage = ""
-                prefs.customKeyImage = ""
-                showCustomize()
+            addView(row().apply {
+                addView(actionButton("حذف همهٔ شخصی‌سازی‌ها") {
+                    prefs.customBg = 0
+                    prefs.customKey = 0
+                    prefs.customText = 0
+                    prefs.customBgImage = ""
+                    prefs.customKeyImage = ""
+                    prefs.gradA = 0
+                    prefs.gradB = 0
+                    prefs.gradKey = 0
+                    Toast.makeText(
+                        this@MainActivity, "همهٔ شخصی‌سازی‌ها پاک شد ✓", Toast.LENGTH_SHORT,
+                    ).show()
+                    showCustomize()
+                })
             })
         })
         setContentView(pageScroll(root))
