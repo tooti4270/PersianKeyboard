@@ -39,8 +39,9 @@ object Layouts {
         listOf(
             Key(symbolsLabel, type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true),
             k(comma),
-            Key(spaceLabel, type = KeyType.SPACE, weight = 3.6f),
-            Key("", type = KeyType.LANG, fn = true),
+            // no separate language key (Ali asked to remove it):
+            // long-pressing the space bar switches language instead
+            Key(spaceLabel, type = KeyType.SPACE, weight = 4.6f),
             k("."),
             Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
         )

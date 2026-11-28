@@ -234,8 +234,18 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
 
             KeyType.SPACE -> {
-                ic.commitText(" ", 1)
-                resetTap()
+                if (useAlt) {
+                    // long-press on space switches language
+                    lang = if (lang == Lang.FA) Lang.EN else Lang.FA
+                    prefs.lang = lang
+                    symbols = false
+                    shift = ShiftState.OFF
+                    resetTap()
+                    refresh()
+                } else {
+                    ic.commitText(" ", 1)
+                    resetTap()
+                }
             }
 
             KeyType.BACK -> {
@@ -252,10 +262,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
             KeyType.SHIFT -> {
                 resetTap()
-                shift = when (shift) {
-                    ShiftState.OFF -> ShiftState.ONCE
-                    ShiftState.ONCE -> ShiftState.LOCK
-                    ShiftState.LOCK -> ShiftState.OFF
+                shift = if (useAlt) {
+                    // long-press: lock (or unlock if already locked)
+                    if (shift == ShiftState.LOCK) ShiftState.OFF else ShiftState.LOCK
+                } else {
+                    when (shift) {
+                        ShiftState.OFF -> ShiftState.ONCE
+                        ShiftState.ONCE -> ShiftState.LOCK
+                        ShiftState.LOCK -> ShiftState.OFF
+                    }
                 }
                 refresh()
             }

@@ -146,6 +146,26 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private val longPress = Runnable {
+        val box = activeBox ?: return@Runnable
+        when (box.key.type) {
+            KeyType.SHIFT -> {
+                // hold shift = shift lock (service interprets useAlt as "lock")
+                consumed = true
+                buzz(25)
+                haptic()
+                listener?.onKey(box.key, true)
+                return@Runnable
+            }
+            KeyType.SPACE -> {
+                // hold space = switch language (the separate language key was removed)
+                consumed = true
+                buzz(25)
+                haptic()
+                listener?.onKey(box.key, true)
+                return@Runnable
+            }
+            else -> Unit
+        }
         if (altPreviewActive()) {
             // show the alt character in the preview bubble; it is typed on release
             longPressed = true
