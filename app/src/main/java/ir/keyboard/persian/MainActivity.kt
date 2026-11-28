@@ -5,7 +5,13 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import androidx.core.content.FileProvider
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -53,6 +59,7 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         density = resources.displayMetrics.density
         showHome()
+        if (prefs.autoUpdateCheck) checkUpdate()
     }
 
     override fun onBackPressed() {
@@ -138,6 +145,21 @@ class MainActivity : Activity() {
                     (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
                 })
             })
+        })
+        root.addView(section("به‌روزرسانی"))
+        root.addView(card().apply {
+            updateStatusView = TextView(this@MainActivity).apply {
+                text = "نسخهٔ فعلی: ${currentVersionName()}"
+                textSize = 13f
+                setTextColor(colSub)
+            }
+            addView(updateStatusView)
+            updateButton = actionButton("بررسی به‌روزرسانی") { onUpdateButton() }
+            addView(updateButton)
+            addView(switchRow(
+                "بررسی خودکار", "هر بار که برنامه باز شود، نسخهٔ جدید چک شود",
+                prefs.autoUpdateCheck
+            ) { prefs.autoUpdateCheck = it })
         })
         root.addView(section("بخش‌ها"))
         root.addView(row().apply {
@@ -756,5 +778,110 @@ class MainActivity : Activity() {
                 }
             }
         })
+    }
+
+    // ------------------------------------------------------------ in-app update
+
+    private var updateStatusView: TextView? = null
+    private var updateButton: Button? = null
+    private var latestRemoteCode = -1
+
+    private fun currentVersionCode(): Int = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionCode
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun currentVersionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
+    }
+
+    private fun onUpdateButton() {
+        if (latestRemoteCode > currentVersionCode()) downloadAndInstall()
+        else checkUpdate()
+    }
+
+    private fun checkUpdate() {
+        updateStatusView?.text = "در حال بررسی…"
+        Thread {
+            try {
+                val conn = URL(
+                    "https://github.com/tooti4270/PersianKeyboard/releases/download/test-build/version.json"
+                ).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val remote = json.getInt("versionCode")
+                val remoteName = json.optString("versionName", "")
+                runOnUiThread {
+                    latestRemoteCode = remote
+                    if (remote > currentVersionCode()) {
+                        updateStatusView?.text = "نسخهٔ جدید آماده است: $remoteName 🎉"
+                        updateButton?.text = "دانلود و نصب نسخهٔ جدید"
+                    } else {
+                        updateStatusView?.text = "برنامه به‌روز است ✓ (نسخه ${currentVersionName()})"
+                        updateButton?.text = "بررسی به‌روزرسانی"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    updateStatusView?.text = "بررسی ناموفق بود؛ اینترنت را بررسی کن."
+                }
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstall() {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (e: Exception) {
+            }
+            Toast.makeText(this, "اول اجازهٔ نصب از این برنامه را روشن کن، بعد دوباره بزن", Toast.LENGTH_LONG).show()
+            return
+        }
+        updateButton?.isEnabled = false
+        updateStatusView?.text = "در حال دانلود نسخهٔ جدید…"
+        Thread {
+            try {
+                val dir = File(cacheDir, "updates").apply { mkdirs() }
+                val out = File(dir, "update.apk")
+                val conn = URL(
+                    "https://github.com/tooti4270/PersianKeyboard/releases/download/test-build/PersianKeyboard.apk"
+                ).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                conn.inputStream.use { input ->
+                    FileOutputStream(out).use { input.copyTo(it) }
+                }
+                runOnUiThread {
+                    updateButton?.isEnabled = true
+                    updateStatusView?.text = "دانلود تمام شد؛ نصب‌کننده باز می‌شود…"
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (e: Exception) {
+                        updateStatusView?.text = "باز کردن نصب‌کننده ناموفق بود."
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    updateButton?.isEnabled = true
+                    updateStatusView?.text = "دانلود ناموفق بود؛ دوباره تلاش کن."
+                }
+            }
+        }.start()
     }
 }

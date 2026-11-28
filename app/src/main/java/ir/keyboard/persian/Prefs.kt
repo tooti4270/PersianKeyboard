@@ -174,6 +174,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("key_sound_preset", 0)
         set(v) = sp.edit().putInt("key_sound_preset", v).apply()
 
+    /** Check for a newer build each time the app opens (in-app update). */
+    var autoUpdateCheck: Boolean
+        get() = bool("auto_update_check", false)
+        set(v) = boolSet("auto_update_check", v)
+
     /** Custom colors overriding the theme; 0 = use the theme's color. */
     var customBg: Int
         get() = sp.getInt("custom_bg", 0)
