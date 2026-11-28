@@ -3,6 +3,8 @@ package ir.keyboard.persian
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -51,12 +53,13 @@ class KeyboardView(context: Context) : View(context) {
     private val padH = dp(11f)
     private val padTop = dp(11f)
     private val padBottom = dp(13f)
-    private val gap = dp(4f)
-    private val rowGap = dp(6f)
+    private val gap get() = dp(3f) * theme.gapScale
+    private val rowGap get() = dp(5f) * theme.gapScale
     private val keyH = dp(50f)
     private val shortKeyH = dp(40f)
-    private val radius = dp(9f)
-    private val shadowDy = dp(2f)
+    private val radius get() = dp(theme.keyRadius)
+    private val shadowDy get() = dp(theme.shadowDp)
+    private val bgPaint = Paint()
     private var bottomInset = 0
 
     // ---- paints ----
@@ -125,15 +128,10 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
-    private fun click() {
+    private fun click(kind: KeySounds.Kind) {
         try {
             if (!prefs.keySound) return
-            val preset = prefs.keySoundPreset
-            if (preset in 1..KeySounds.COUNT) {
-                KeySounds.play(context, preset)
-            } else {
-                audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
-            }
+            KeySounds.playKey(context, kind)
         } catch (e: Exception) {
             // ignore
         }
@@ -281,7 +279,15 @@ class KeyboardView(context: Context) : View(context) {
     // ---------------------------------------------------------------- drawing
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(theme.background)
+        if (theme.bgEnd != 0) {
+            bgPaint.shader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                theme.background, theme.bgEnd, Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        } else {
+            canvas.drawColor(theme.background)
+        }
         for (box in boxes) drawKey(canvas, box)
         drawPreview(canvas)
     }
@@ -342,6 +348,13 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             canvas.drawRoundRect(r, radius, radius, keyPaint)
         }
+        if (theme.border != 0 && !pressed) {
+            keyPaint.style = Paint.Style.STROKE
+            keyPaint.strokeWidth = dp(1.1f)
+            keyPaint.color = theme.border
+            canvas.drawRoundRect(r, radius, radius, keyPaint)
+            keyPaint.style = Paint.Style.FILL
+        }
 
         when (key.type) {
             KeyType.CHAR, KeyType.SYMBOLS -> drawLabel(canvas, box)
@@ -365,13 +378,14 @@ class KeyboardView(context: Context) : View(context) {
         val r = box.rect
         textPaint.typeface = labelTypeface
         textPaint.color = theme.text
-        textPaint.textSize = sp(
+        val baseSize = sp(
             when (key.size) {
                 KeySize.NUMBER -> 17f
                 KeySize.SMALL -> 14f
                 KeySize.NORMAL -> if (lang == Lang.FA) 24f else 22f
             }
         )
+        textPaint.textSize = if (box === activeBox) baseSize * 1.15f else baseSize
         val fm = textPaint.fontMetrics
         val baseline = r.centerY() - (fm.ascent + fm.descent) / 2
         canvas.drawText(displayLabel(key), r.centerX(), baseline, textPaint)
@@ -503,8 +517,15 @@ class KeyboardView(context: Context) : View(context) {
         if (box.key.type == KeyType.CHAR) glideSeq += box
         previewBox = if (box.key.type == KeyType.CHAR) box else null
         haptic()
-        buzz(40)
-        click()
+        if (prefs.vibrationStrength >= 50) buzz(10)
+        click(
+            when (box.key.type) {
+                KeyType.SPACE -> KeySounds.Kind.SPACE
+                KeyType.BACK -> KeySounds.Kind.BACK
+                KeyType.ENTER -> KeySounds.Kind.ENTER
+                else -> KeySounds.Kind.GENERIC
+            }
+        )
         if (box.key.type == KeyType.BACK) {
             listener?.onKey(box.key, false)
             consumed = true
@@ -531,6 +552,12 @@ class KeyboardView(context: Context) : View(context) {
         } else if (commit && box != null && !consumed) {
             if (wasLong && box.key.alt != null) listener?.onKey(box.key, true)
             else listener?.onKey(box.key, false)
+        }
+        if (commit && box != null && box.key.type == KeyType.CHAR && prefs.keySound) {
+            try {
+                KeySounds.playRelease(context)
+            } catch (e: Exception) {
+            }
         }
         glideSeq.clear()
         backDragDeleted = 0

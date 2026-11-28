@@ -174,6 +174,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("key_sound_preset", 0)
         set(v) = sp.edit().putInt("key_sound_preset", v).apply()
 
+    /** Mechanical sound pack id (assets/sounds/<id>), from the kbsim pack set. */
+    var keySoundPack: String
+        get() = sp.getString("key_sound_pack", "mxblue") ?: "mxblue"
+        set(v) = sp.edit().putString("key_sound_pack", v).apply()
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")

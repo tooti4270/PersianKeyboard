@@ -148,7 +148,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            addView(navCard("🔊", "صدای کلید", "۵۰ صدای فشردن کلید") { showSounds() })
+            addView(navCard("🔊", "صدای کلید", "صدای واقعی سوییچ‌های مکانیکی") { showSounds() })
             addView(navCard("⌨️", "تست کیبورد", "اینجا تایپ و امتحان کن") { showTest() })
         })
         root.addView(TextView(this).apply {
@@ -527,46 +527,36 @@ class MainActivity : Activity() {
     private fun buildSoundPicker(card: LinearLayout) {
         card.removeAllViews()
         card.addView(TextView(this).apply {
-            text = "یکی را انتخاب کن تا صدایش پخش شود؛ «پیش‌فرض» صدای خود سیستم است."
+            text = "پک‌های صدای واقعی سوییچ‌های مکانیکی — روی هرکدام بزن تا انتخاب شود و صدایش را بشنوی."
             textSize = 12f
             setTextColor(colSub)
             setPadding(0, 0, 0, dp(6))
         })
-        fun presetButton(labelText: String, preset: Int): Button {
-            return Button(this).apply {
-                text = labelText
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(2), dp(2), dp(2), dp(2))
-                }
-                if (prefs.keySoundPreset == preset) {
-                    setBackgroundColor(colAccent)
-                    setTextColor(Color.WHITE)
-                }
-                setOnClickListener {
-                    prefs.keySoundPreset = preset
-                    if (preset > 0) KeySounds.play(this@MainActivity, preset)
-                    buildSoundPicker(card)
-                }
-            }
-        }
-        card.addView(row().apply { addView(presetButton("پیش‌فرض سیستم", 0)) })
-        var preset = 1
-        for (family in 0 until 5) {
-            card.addView(TextView(this@MainActivity).apply {
-                text = KeySounds.familyOf(preset)
-                textSize = 13f
-                setTextColor(colAccent)
-                setPadding(0, dp(8), 0, dp(2))
+        for (pack in KeySounds.PACKS) {
+            val selected = prefs.keySoundPack == pack.id
+            val r = row()
+            r.isClickable = true
+            r.setPadding(dp(4), dp(9), dp(4), dp(9))
+            r.addView(TextView(this@MainActivity).apply {
+                text = pack.name
+                textSize = 15f
+                setTextColor(if (selected) colAccent else colText)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
-            repeat(2) {
-                val r = row()
-                repeat(5) {
-                    r.addView(presetButton(((preset - 1) % 10 + 1).toString(), preset))
-                    preset++
-                }
-                card.addView(r)
+            if (selected) {
+                r.addView(TextView(this@MainActivity).apply {
+                    text = "✓ فعال"
+                    textSize = 12f
+                    setTextColor(colAccent)
+                })
             }
+            r.setOnClickListener {
+                prefs.keySoundPack = pack.id
+                KeySounds.preview(this@MainActivity, pack.id)
+                buildSoundPicker(card)
+            }
+            card.addView(r)
+            card.addView(divider())
         }
     }
 

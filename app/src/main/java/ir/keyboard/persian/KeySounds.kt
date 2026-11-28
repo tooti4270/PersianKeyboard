@@ -3,136 +3,138 @@ package ir.keyboard.persian
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
-import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * 50 synthesized key-press sounds in 5 families of 10 (no audio files needed —
- * each click is generated as a tiny WAV and played through a SoundPool).
- * Preset 0 is the system default click and is not handled here.
+ * Real recorded mechanical-switch sound packs (from the open-source kbsim
+ * project, MIT licensed — github.com/tplai/kbsim), bundled in
+ * assets/sounds/<pack>/: five generic press variants (g0..g4), dedicated
+ * space/back/enter presses where the pack has them, and a softer release
+ * click (rel) played when the finger lifts.
  */
 object KeySounds {
 
-    const val COUNT = 50
+    data class Pack(val id: String, val name: String)
 
-    private val families = listOf("مکانیکی", "حبابی", "چوبی", "دیجیتال", "نرم")
+    val PACKS: List<Pack> = listOf(
+        Pack("mxblue", "چری آبی · کلیکی"),
+        Pack("mxbrown", "چری قهوه‌ای · لمسی"),
+        Pack("mxblack", "چری مشکی · خطی"),
+        Pack("redink", "گاترون قرمز · خطی"),
+        Pack("blackink", "گاترون مشکی · خطی"),
+        Pack("turquoise", "فیروزه‌ای · لمسی"),
+        Pack("alpaca", "آلپاکا · خطی"),
+        Pack("cream", "کرمی · خطی"),
+        Pack("holypanda", "هولی پاندا · لمسی"),
+        Pack("boxnavy", "باکس سرمه‌ای · کلیکی"),
+        Pack("bluealps", "آلپس آبی · کلیکی"),
+        Pack("buckling", "فنری کلاسیک · IBM"),
+        Pack("topre", "توپره · نرم"),
+    )
 
-    fun familyOf(preset: Int): String = families[((preset - 1) / 10).coerceIn(0, 4)]
-    fun nameOf(preset: Int): String = "${familyOf(preset)} ${((preset - 1) % 10) + 1}"
+    fun isPack(id: String): Boolean = PACKS.any { it.id == id }
+    fun nameOf(id: String): String = PACKS.firstOrNull { it.id == id }?.name ?: id
+
+    enum class Kind { GENERIC, SPACE, BACK, ENTER }
 
     private var pool: SoundPool? = null
-    private val soundIds = mutableMapOf<Int, Int>()
-    private var loaded = false
+    private var loadedPack: String? = null
+    private val genericIds = mutableListOf<Int>()
+    private var spaceId = -1
+    private var backId = -1
+    private var enterId = -1
+    private var releaseId = -1
+
+    private fun newPool(): SoundPool {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        return SoundPool.Builder().setMaxStreams(6).setAudioAttributes(attrs).build()
+    }
 
     @Synchronized
     fun ensure(context: Context) {
-        if (loaded) return
+        val pack = contextPack(context)
+        if (pool != null && loadedPack == pack) return
         try {
-            val dir = File(context.cacheDir, "keysounds_v2").apply { mkdirs() }
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val sp = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build()
-            for (preset in 1..COUNT) {
-                val f = File(dir, "key_$preset.wav")
-                if (!f.exists()) {
-                    FileOutputStream(f).use { it.write(synthWav(preset)) }
-                }
-                soundIds[preset] = sp.load(f.absolutePath, 1)
+            pool?.release()
+            val sp = newPool()
+            genericIds.clear()
+            spaceId = -1; backId = -1; enterId = -1; releaseId = -1
+            val am = context.assets
+            fun load(name: String): Int = try {
+                am.openFd("sounds/$pack/$name").use { sp.load(it, 1) }
+            } catch (e: Exception) {
+                -1
             }
+            for (i in 0..4) {
+                val id = load("g$i.mp3")
+                if (id > 0) genericIds += id
+            }
+            spaceId = load("space.mp3")
+            backId = load("back.mp3")
+            enterId = load("enter.mp3")
+            releaseId = load("rel.mp3")
             pool = sp
-            loaded = true
+            loadedPack = pack
         } catch (e: Exception) {
             // sounds are decorative; never crash the keyboard over them
         }
     }
 
-    fun play(context: Context, preset: Int) {
-        if (preset < 1 || preset > COUNT) return
+    private fun contextPack(context: Context): String {
+        val id = Prefs(context).keySoundPack
+        return if (isPack(id)) id else "mxblue"
+    }
+
+    fun playKey(context: Context, kind: Kind) {
         ensure(context)
-        val id = soundIds[preset] ?: return
+        val sp = pool ?: return
+        val id = when (kind) {
+            Kind.SPACE -> spaceId
+            Kind.BACK -> backId
+            Kind.ENTER -> enterId
+            Kind.GENERIC -> -1
+        }.takeIf { it > 0 } ?: genericIds.randomOrNull() ?: return
         try {
-            pool?.play(id, 1f, 1f, 1, 0, 1f)
+            sp.play(id, 0.95f, 0.95f, 1, 0, Random.nextFloat() * 0.06f + 0.97f)
         } catch (e: Exception) {
-            // ignore
         }
     }
 
-    // ------------------------------------------------------------ synthesis
-
-    private fun synthWav(preset: Int): ByteArray {
-        val family = (preset - 1) / 10 // 0..4
-        val variant = (preset - 1) % 10 // 0..9
-        val sr = 22050
-        val duration = when (family) {
-            0 -> 0.050 // mechanical
-            1 -> 0.075 // bubble
-            2 -> 0.045 // wood
-            3 -> 0.040 // digital
-            else -> 0.090 // soft
+    /** The softer click of the switch resetting as the finger lifts. */
+    fun playRelease(context: Context) {
+        ensure(context)
+        val sp = pool ?: return
+        if (releaseId <= 0) return
+        try {
+            sp.play(releaseId, 0.32f, 0.32f, 0, 0, Random.nextFloat() * 0.1f + 1.02f)
+        } catch (e: Exception) {
         }
-        val n = (sr * duration).toInt()
-        // each variant steps up a clear pitch ladder, so the 10 sounds of a
-        // family are unmistakably different from one another
-        val ladder = Math.pow(2.0, variant * 1.5 / 12.0) // +1.5 semitones per step
-        val baseFreq = when (family) {
-            0 -> 130.0
-            1 -> 480.0
-            2 -> 190.0
-            3 -> 520.0
-            else -> 210.0
-        } * ladder
-        val rnd = Random(preset * 7919L)
-        val samples = ShortArray(n)
-        var phase = 0.0
-        for (i in 0 until n) {
-            val t = i.toDouble() / sr
-            val progress = i.toDouble() / n
-            val decay = when (family) {
-                4 -> (1 - progress) * (1 - progress)
-                else -> Math.exp(-progress * 5.0)
-            }
-            val freq = if (family == 1) baseFreq * (1.0 - 0.7 * progress) else baseFreq
-            phase += 2 * PI * freq / sr
-            val tone = when (family) {
-                0 -> if (sin(phase) >= 0) 0.55 else -0.55 // square-ish click body
-                2 -> sin(phase) * 0.8 + sin(phase * 2.7) * 0.2
-                3 -> if (sin(phase) >= 0) 0.4 else -0.4
-                else -> sin(phase)
-            }
-            val noiseAmt = when (family) {
-                0 -> 0.5
-                2 -> 0.35
-                3 -> 0.12
-                else -> 0.03
-            }
-            val noise = (rnd.nextDouble() * 2 - 1) * noiseAmt * Math.exp(-progress * 9.0)
-            val v = ((tone * decay) + noise) * 0.85
-            samples[i] = (v.coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort()
-        }
-        return wavBytes(samples, sr)
     }
 
-    private fun wavBytes(samples: ShortArray, sampleRate: Int): ByteArray {
-        val dataSize = samples.size * 2
-        val out = java.io.ByteArrayOutputStream(44 + dataSize)
-        fun writeStr(s: String) = out.write(s.toByteArray(Charsets.US_ASCII))
-        fun writeInt(v: Int) {
-            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
-            out.write((v shr 16) and 0xFF); out.write((v shr 24) and 0xFF)
+    // ------------------------------------------------------------ settings preview
+
+    private var previewPool: SoundPool? = null
+
+    /** Play one generic press of the given pack (settings page preview). */
+    fun preview(context: Context, packId: String) {
+        try {
+            previewPool?.release()
+            val sp = newPool()
+            previewPool = sp
+            val id = context.assets.openFd("sounds/$packId/g${Random.nextInt(5)}.mp3")
+                .use { sp.load(it, 1) }
+            sp.setOnLoadCompleteListener { pool2, sampleId, status ->
+                if (status == 0) {
+                    try {
+                        pool2.play(sampleId, 1f, 1f, 1, 0, 1f)
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+        } catch (e: Exception) {
         }
-        fun writeShort(v: Int) {
-            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
-        }
-        writeStr("RIFF"); writeInt(36 + dataSize); writeStr("WAVE")
-        writeStr("fmt "); writeInt(16); writeShort(1); writeShort(1)
-        writeInt(sampleRate); writeInt(sampleRate * 2); writeShort(2); writeShort(16)
-        writeStr("data"); writeInt(dataSize)
-        for (sm in samples) writeShort(sm.toInt())
-        return out.toByteArray()
     }
 }
