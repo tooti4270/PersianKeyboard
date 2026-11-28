@@ -109,7 +109,8 @@ class KeyboardView(context: Context) : View(context) {
             val v = vibrator ?: return
             if (!v.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= 26) {
-                v.vibrate(VibrationEffect.createOneShot(ms, 100))
+                // DEFAULT_AMPLITUDE: full device strength, clearly feelable
+                v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
                 v.vibrate(ms)
@@ -150,7 +151,7 @@ class KeyboardView(context: Context) : View(context) {
             longPressed = true
             previewAlt = true
             previewBox = activeBox
-            buzz(25)
+            buzz(35)
             haptic()
             invalidate()
         }
@@ -252,17 +253,15 @@ class KeyboardView(context: Context) : View(context) {
         val text = if (previewAlt) key.alt ?: displayLabel(key) else displayLabel(key)
         val r = box.rect
 
-        val bw = maxOf(r.width() * 1.15f, dp(54f))
-        val bh = dp(58f)
+        val bw = maxOf(r.width() * 1.3f, dp(62f))
+        val bh = dp(64f)
         var cx = r.centerX()
         cx = cx.coerceIn(padH + bw / 2, width - padH - bw / 2)
-        var bottom = r.top - dp(6f)
-        var top = bottom - bh
-        if (top < 0f) {
-            // top row: overlap the key itself rather than clipping off-screen
-            top = r.top + dp(2f)
-            bottom = top + bh
-        }
+        // float well above the key so the finger never covers it; for the first
+        // letter row it overlaps the number row instead of the key itself
+        var top = r.top - dp(10f) - bh
+        if (top < 0f) top = 0f
+        val bottom = top + bh
         tmpRect.set(cx - bw / 2, top + shadowDy, cx + bw / 2, bottom + shadowDy)
         keyPaint.color = theme.shadow
         canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
@@ -272,7 +271,7 @@ class KeyboardView(context: Context) : View(context) {
 
         textPaint.typeface = labelTypeface
         textPaint.color = theme.text
-        textPaint.textSize = sp(30f)
+        textPaint.textSize = sp(34f)
         val fm = textPaint.fontMetrics
         val baseline = (top + bottom) / 2 - (fm.ascent + fm.descent) / 2
         canvas.drawText(text, cx, baseline, textPaint)
@@ -417,7 +416,7 @@ class KeyboardView(context: Context) : View(context) {
         previewAlt = false
         previewBox = if (box.key.type == KeyType.CHAR) box else null
         haptic()
-        buzz(12)
+        buzz(20)
         click()
         if (box.key.type == KeyType.BACK) {
             listener?.onKey(box.key, false)
