@@ -2,8 +2,12 @@ package ir.keyboard.persian
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -12,63 +16,330 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
-/** Setup screen: enable the keyboard, pick it, choose a theme, try it out. */
+/**
+ * Settings screen. Everything feature-like is OFF by default (Ali's rule);
+ * he turns on only what he wants here.
+ */
 class MainActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private var density = 1f
+
+    private val dark: Boolean
+        get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private val colCard get() = if (dark) Color.rgb(30, 30, 34) else Color.WHITE
+    private val colText get() = if (dark) Color.rgb(238, 238, 242) else Color.rgb(26, 26, 30)
+    private val colSub get() = if (dark) Color.rgb(158, 158, 168) else Color.rgb(110, 110, 118)
+    private val colAccent get() = Color.rgb(103, 80, 164)
+    private val colBg get() = if (dark) Color.rgb(16, 16, 20) else Color.rgb(244, 244, 248)
+
+    private fun dp(v: Int) = (v * density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs = Prefs(this)
-        val pad = (24 * resources.displayMetrics.density).toInt()
+        prefs = Prefs(this)
+        density = resources.displayMetrics.density
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(colBg)
+            setPadding(dp(16), dp(16), dp(16), dp(24))
         }
 
-        fun label(text: String, size: Float) = TextView(this).apply {
-            this.text = text
-            textSize = size
-            setPadding(0, pad / 2, 0, pad / 4)
-        }
-
-        root.addView(label(getString(R.string.app_name), 26f))
-
-        root.addView(label("۱. کیبورد را در تنظیمات فعال کنید", 16f))
-        root.addView(Button(this).apply {
-            text = "فعال‌سازی کیبورد"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        root.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 24f
+            setTextColor(colText)
+            setPadding(0, dp(4), 0, dp(2))
+        })
+        root.addView(TextView(this).apply {
+            text = "تنظیمات کیبورد — همه قابلیت‌ها به‌صورت پیش‌فرض خاموش‌اند؛ هرکدام را خواستی روشن کن."
+            textSize = 13f
+            setTextColor(colSub)
+            setPadding(0, 0, 0, dp(12))
         })
 
-        root.addView(label("۲. آن را به‌عنوان کیبورد فعلی انتخاب کنید", 16f))
-        root.addView(Button(this).apply {
-            text = "انتخاب کیبورد"
+        // ------------------------------------------------ راه‌اندازی
+        root.addView(section("راه‌اندازی"))
+        root.addView(card().apply {
+            addView(row().apply {
+                addView(actionButton("فعال‌سازی کیبورد") {
+                    startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                })
+                addView(actionButton("انتخاب کیبورد") {
+                    (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+                })
+            })
+        })
+
+        // ------------------------------------------------ ظاهر
+        root.addView(section("ظاهر"))
+        root.addView(card().apply {
+            addView(label("تم"))
+            val group = RadioGroup(this@MainActivity).apply { orientation = RadioGroup.HORIZONTAL }
+            listOf("system" to "مطابق سیستم", "light" to "روشن", "dark" to "تیره").forEach { (value, title) ->
+                group.addView(RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId()
+                    text = title
+                    tag = value
+                    setTextColor(colText)
+                    isChecked = prefs.theme == value
+                })
+            }
+            group.setOnCheckedChangeListener { g, checkedId ->
+                (g.findViewById<View>(checkedId)?.tag as? String)?.let { prefs.theme = it }
+            }
+            addView(group)
+            addView(divider())
+            addView(seekRow("ارتفاع کیبورد", 80, 120, prefs.heightPercent, "%") { prefs.heightPercent = it })
+        })
+
+        // ------------------------------------------------ صدا و لرزش
+        root.addView(section("صدا و لرزش"))
+        root.addView(card().apply {
+            addView(switchRow("صدای کلیدها", "صدای کلیک هنگام تایپ", prefs.keySound) { prefs.keySound = it })
+            addView(divider())
+            addView(switchRow("لرزش کلیدها", "بازخورد لمسی هنگام تایپ", prefs.keyVibration) { prefs.keyVibration = it })
+            addView(divider())
+            addView(seekRow("شدت لرزش", 20, 100, prefs.vibrationStrength, "%") { prefs.vibrationStrength = it })
+        })
+
+        // ------------------------------------------------ تایپ هوشمند
+        root.addView(section("تایپ هوشمند"))
+        root.addView(card().apply {
+            addView(switchRow("تایپ با کشیدن انگشت (گلاید)", "انگشت را روی حروف بکش تا کلمه ساخته شود", prefs.glideTyping) { prefs.glideTyping = it })
+            addView(divider())
+            addView(switchRow("پاک‌کردن با کشیدن", "از دکمه حذف به چپ بکش تا متن بیشتری پاک شود", prefs.dragDelete) { prefs.dragDelete = it })
+            addView(divider())
+            addView(switchRow("اصلاح فاصله‌گذاری", "نقطه و ویرگول خودکار سر جایشان می‌نشینند", prefs.autoSpacing) { prefs.autoSpacing = it })
+            addView(divider())
+            addView(switchRow("دو فاصله = نقطه", "دو بار فاصله پشت سر هم، نقطه و فاصله می‌شود", prefs.doubleSpacePeriod) { prefs.doubleSpacePeriod = it })
+            addView(divider())
+            addView(switchRow("حرف بزرگ خودکار", "شروع جمله در انگلیسی با حرف بزرگ", prefs.autoCapitalize) { prefs.autoCapitalize = it })
+            addView(divider())
+            addView(switchRow("میانبرهای متنی", "کلمه کوتاه تایپ کن، متن کاملش بیاید (پایین صفحه تعریف می‌شود)", prefs.textShortcuts) { prefs.textShortcuts = it })
+        })
+
+        // ------------------------------------------------ قابلیت‌ها
+        root.addView(section("قابلیت‌ها"))
+        root.addView(card().apply {
+            addView(switchRow("پیشنهاد کلیپ‌بورد", "متن کپی‌شده بالای کیبورد پیشنهاد شود", prefs.clipSuggestion) { prefs.clipSuggestion = it })
+            addView(divider())
+            addView(switchRow("پنل ویرایش متن", "دکمه ویرایش در نوار ابزار: انتخاب، کپی، برش، چسباندن و مکان‌نما", prefs.editPanel) { prefs.editPanel = it })
+            addView(divider())
+            addView(switchRow("تایپ صوتی", "دکمه میکروفون در پنل ویرایش", prefs.voiceInput) { prefs.voiceInput = it })
+            addView(divider())
+            addView(switchRow("دکمه واگرد", "برگرداندن متنی که پاک شده (در پنل ویرایش)", prefs.undoButton) { prefs.undoButton = it })
+            addView(divider())
+            addView(switchRow("حالت ناشناس", "نه کلیپ‌بورد ذخیره شود نه ایموجی‌های اخیر", prefs.incognito) { prefs.incognito = it })
+            addView(divider())
+            addView(switchRow("حالت یک‌دستی", "کیبورد کوچک شود و به یک سمت بچسبد", prefs.oneHanded) { prefs.oneHanded = it })
+            val sideGroup = RadioGroup(this@MainActivity).apply { orientation = RadioGroup.HORIZONTAL }
+            listOf("right" to "سمت راست", "left" to "سمت چپ").forEach { (value, title) ->
+                sideGroup.addView(RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId()
+                    text = title
+                    tag = value
+                    setTextColor(colText)
+                    isChecked = prefs.oneHandedSide == value
+                })
+            }
+            sideGroup.setOnCheckedChangeListener { g, checkedId ->
+                (g.findViewById<View>(checkedId)?.tag as? String)?.let { prefs.oneHandedSide = it }
+            }
+            addView(sideGroup)
+            addView(divider())
+            addView(switchRow("کیبورد شناور", "کیبورد کوچک و وسط صفحه با فاصله از لبه‌ها", prefs.floating) { prefs.floating = it })
+        })
+
+        // ------------------------------------------------ ایموجی و پنل‌ها
+        root.addView(section("ایموجی و پنل‌ها"))
+        root.addView(card().apply {
+            addView(switchRow("جستجوی ایموجی", "با تایپ‌کردن کلمه، ایموجی پیدا کن", prefs.emojiSearch) { prefs.emojiSearch = it })
+            addView(divider())
+            addView(switchRow("پیشنهاد ایموجی با کلمه", "کلمه‌ای مثل «گل» بنویسی، ایموجیش پیشنهاد شود", prefs.emojiWordSuggest) { prefs.emojiWordSuggest = it })
+            addView(divider())
+            addView(switchRow("رنگ پوست ایموجی", "روی ایموجی آدم‌ها نگه دار تا رنگ پوست انتخاب کنی", prefs.skinTones) { prefs.skinTones = it })
+            addView(divider())
+            addView(switchRow("شکلک‌های متنی", "تب کائوموجی کنار ایموجی‌ها", prefs.kaomoji) { prefs.kaomoji = it })
+            addView(divider())
+            addView(switchRow("ماشین‌حساب", "ماشین‌حساب در پنل ویرایش", prefs.calculator) { prefs.calculator = it })
+        })
+
+        // ------------------------------------------------ میانبرهای متنی
+        root.addView(section("میانبرهای متنی"))
+        val shortcutCard = card()
+        root.addView(shortcutCard)
+        buildShortcutList(shortcutCard)
+
+        // ------------------------------------------------ امتحان
+        root.addView(section("امتحان"))
+        root.addView(card().apply {
+            addView(EditText(this@MainActivity).apply {
+                hint = "اینجا بنویسید…"
+                setTextColor(colText)
+            })
+        })
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(colBg)
+            addView(root)
+        })
+    }
+
+    // ------------------------------------------------------------ building blocks
+
+    private fun section(title: String) = TextView(this).apply {
+        text = title
+        textSize = 14f
+        setTextColor(colAccent)
+        setPadding(dp(4), dp(18), dp(4), dp(6))
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        background = GradientDrawable().apply {
+            setColor(colCard)
+            cornerRadius = dp(14).toFloat()
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    private fun row() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun label(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 15f
+        setTextColor(colText)
+        setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun divider() = View(this).apply {
+        setBackgroundColor(if (dark) Color.rgb(52, 52, 58) else Color.rgb(228, 228, 232))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            setMargins(0, dp(6), 0, dp(6))
+        }
+    }
+
+    private fun actionButton(text: String, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            setMargins(dp(4), dp(2), dp(4), dp(2))
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun switchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val container = row()
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        texts.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(colText)
+        })
+        texts.addView(TextView(this).apply {
+            text = desc
+            textSize = 12f
+            setTextColor(colSub)
+        })
+        container.addView(texts)
+        container.addView(Switch(this).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        })
+        container.setPadding(0, dp(4), 0, dp(4))
+        return container
+    }
+
+    private fun seekRow(title: String, min: Int, max: Int, value: Int, suffix: String, onChange: (Int) -> Unit): View {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val valueLabel = TextView(this).apply {
+            textSize = 13f
+            setTextColor(colSub)
+        }
+        fun show(v: Int) { valueLabel.text = "$title: $v$suffix" }
+        show(value)
+        container.addView(valueLabel)
+        container.addView(SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    show(min + p)
+                    if (fromUser) onChange(min + p)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        return container
+    }
+
+    private fun buildShortcutList(card: LinearLayout) {
+        card.removeAllViews()
+        val items = prefs.shortcuts
+        if (items.isEmpty()) {
+            card.addView(TextView(this).apply {
+                text = "هنوز میانبری تعریف نشده."
+                textSize = 13f
+                setTextColor(colSub)
+            })
+        } else {
+            items.forEachIndexed { index, (short, full) ->
+                val r = row()
+                r.addView(TextView(this).apply {
+                    text = "«$short» ← $full"
+                    textSize = 14f
+                    setTextColor(colText)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                r.addView(Button(this).apply {
+                    text = "حذف"
+                    setOnClickListener {
+                        prefs.shortcuts = prefs.shortcuts.filterIndexed { i, _ -> i != index }
+                        buildShortcutList(card)
+                    }
+                })
+                card.addView(r)
+            }
+        }
+        card.addView(divider())
+        val shortInput = EditText(this).apply { hint = "کلمه کوتاه (مثلاً: آدرس)" }
+        val fullInput = EditText(this).apply { hint = "متن کامل" }
+        card.addView(shortInput)
+        card.addView(fullInput)
+        card.addView(Button(this).apply {
+            text = "افزودن میانبر"
             setOnClickListener {
-                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+                val s = shortInput.text.toString().trim()
+                val f = fullInput.text.toString().trim()
+                if (s.isEmpty() || f.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "هر دو کادر را پر کنید", Toast.LENGTH_SHORT).show()
+                } else {
+                    prefs.shortcuts = prefs.shortcuts.filter { it.first != s } + (s to f)
+                    buildShortcutList(card)
+                    Toast.makeText(this@MainActivity, "ذخیره شد", Toast.LENGTH_SHORT).show()
+                }
             }
         })
-
-        root.addView(label("تم کیبورد", 16f))
-        val group = RadioGroup(this)
-        listOf("system" to "مطابق سیستم", "light" to "روشن", "dark" to "تیره").forEach { (value, title) ->
-            group.addView(RadioButton(this).apply {
-                id = View.generateViewId()
-                text = title
-                tag = value
-                isChecked = prefs.theme == value
-            })
-        }
-        group.setOnCheckedChangeListener { g, checkedId ->
-            val value = g.findViewById<View>(checkedId)?.tag as? String
-            if (value != null) prefs.theme = value
-        }
-        root.addView(group)
-
-        root.addView(label("۳. اینجا امتحان کنید", 16f))
-        root.addView(EditText(this).apply { hint = "بنویسید…" })
-
-        setContentView(ScrollView(this).apply { addView(root) })
     }
 }

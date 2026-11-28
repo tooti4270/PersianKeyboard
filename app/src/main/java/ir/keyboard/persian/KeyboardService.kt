@@ -5,10 +5,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 
 class KeyboardService : InputMethodService(), KeyboardView.Listener {
@@ -17,9 +19,19 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var keyboardView: KeyboardView? = null
     private var toolbarView: ToolbarView? = null
     private var panelView: PanelView? = null
+    private var chipView: ChipView? = null
+    private var stripView: StripView? = null
+    private var bottomSpacer: View? = null
     private var rootView: LinearLayout? = null
     private var builtTheme: KbTheme? = null
     private var panelShown = false
+
+    // optional features (all gated by settings toggles)
+    private var searchMode = false
+    private var searchQuery = ""
+    private var undoBuffer = ""
+    private var lastClipSuggested: String? = null
+    private var editActions: List<() -> Unit> = emptyList()
 
     private var lang = Lang.FA
     private var symbols = false
@@ -58,12 +70,47 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
         val tb = ToolbarView(this, theme)
         tb.onAction = { action -> onToolbarAction(action) }
+        tb.showEdit = prefs.editPanel
+        tb.showCalc = prefs.calculator && !prefs.editPanel
         toolbarView = tb
+
+        val strip = StripView(this, theme)
+        strip.visibility = View.GONE
+        strip.onItem = { item ->
+            currentInputConnection?.commitText(item, 1)
+            resetTap()
+            if (!searchMode) strip.visibility = View.GONE
+        }
+        strip.onDone = {
+            if (searchMode) exitSearch() else strip.visibility = View.GONE
+        }
+        stripView = strip
+
+        val chip = ChipView(this, theme)
+        chip.visibility = View.GONE
+        chip.onPaste = {
+            currentInputConnection?.commitText(chip.text, 1)
+            lastClipSuggested = chip.text
+            chip.visibility = View.GONE
+            resetTap()
+        }
+        chip.onDismiss = {
+            lastClipSuggested = chip.text
+            chip.visibility = View.GONE
+        }
+        chipView = chip
+
+        val spacer = View(this)
+        spacer.visibility = View.GONE
+        bottomSpacer = spacer
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
+        root.addView(strip)
+        root.addView(chip)
         root.addView(tb)
         root.addView(kb)
+        root.addView(spacer)
         rootView = root
 
         val pv = PanelView(this, theme)
@@ -73,8 +120,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.onEmoji = { emoji ->
             currentInputConnection?.commitText(emoji, 1)
             resetTap()
-            prefs.emojiRecents = (listOf(emoji) + prefs.emojiRecents.filter { it != emoji }).take(40)
-            pv.emojiRecents = prefs.emojiRecents
+            if (!prefs.incognito) {
+                prefs.emojiRecents = (listOf(emoji) + prefs.emojiRecents.filter { it != emoji }).take(40)
+                pv.emojiRecents = prefs.emojiRecents
+            }
         }
         pv.onPinToggle = { item ->
             val pinned = prefs.clipPinned.toMutableList()
@@ -101,6 +150,13 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
             pv.refreshData()
         }
+        pv.onSearch = { enterSearch() }
+        pv.onEditAction = { i -> editActions.getOrNull(i)?.invoke() }
+        pv.onCalcInsert = { v ->
+            currentInputConnection?.commitText(v, 1)
+            resetTap()
+            showKeyboard()
+        }
         panelView = pv
     }
 
@@ -109,7 +165,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         symbols = false
         shift = ShiftState.OFF
         resetTap()
+        exitSearch()
         captureClip()
+        // clipboard suggestion chip (only for a clip not suggested/dismissed before)
+        val chip = chipView
+        if (chip != null) {
+            val cur = if (prefs.clipSuggestion && !prefs.incognito) currentClipText() else null
+            if (cur != null && cur != lastClipSuggested) {
+                chip.text = cur
+                chip.visibility = View.VISIBLE
+            } else {
+                chip.visibility = View.GONE
+            }
+        }
+        applyLayoutMode()
         if (panelShown) showKeyboard() else refresh()
     }
 
@@ -128,6 +197,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     private fun refresh() {
+        toolbarView?.showEdit = prefs.editPanel
+        toolbarView?.showCalc = prefs.calculator && !prefs.editPanel
         if (builtTheme != currentTheme()) {
             val wasPanel = panelShown
             buildViews()
@@ -153,6 +224,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         when (action) {
             ToolbarAction.EMOJI -> showPanel(PanelMode.EMOJI)
             ToolbarAction.CLIPBOARD -> showPanel(PanelMode.CLIPBOARD)
+            ToolbarAction.EDIT -> showPanel(PanelMode.EDIT)
+            ToolbarAction.CALC -> showPanel(PanelMode.CALC)
             ToolbarAction.SETTINGS -> {
                 val intent = Intent(this, MainActivity::class.java)
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -165,17 +238,165 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun showPanel(mode: PanelMode) {
         val pv = panelView ?: return
+        pv.showKaomojiTab = prefs.kaomoji
+        pv.showSkinTones = prefs.skinTones
+        pv.showSearchButton = prefs.emojiSearch
+        chipView?.visibility = View.GONE
         if (mode == PanelMode.CLIPBOARD) {
-            captureClip()
-            pv.clipItems = mergedClipItems()
-            pv.clipPinned = prefs.clipPinned
+            if (prefs.incognito) {
+                pv.clipItems = emptyList()
+                pv.clipPinned = emptyList()
+                pv.incognitoNote = true
+            } else {
+                pv.incognitoNote = false
+                captureClip()
+                pv.clipItems = mergedClipItems()
+                pv.clipPinned = prefs.clipPinned
+            }
         }
         if (mode == PanelMode.EMOJI) {
             pv.emojiRecents = prefs.emojiRecents
         }
+        if (mode == PanelMode.EDIT) {
+            buildEditButtons(pv)
+        }
         pv.showMode(mode)
         panelShown = true
         setInputView(pv)
+    }
+
+    private fun buildEditButtons(pv: PanelView) {
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        if (prefs.voiceInput) items += "🎤 تایپ صوتی" to { startVoiceInput() }
+        if (prefs.undoButton) items += "↩ واگرد" to { doUndo() }
+        if (prefs.calculator) items += "🧮 ماشین‌حساب" to { showPanel(PanelMode.CALC) }
+        items += "انتخاب همه" to { currentInputConnection?.performContextMenuAction(android.R.id.selectAll) }
+        items += "کپی" to { currentInputConnection?.performContextMenuAction(android.R.id.copy) }
+        items += "برش" to { currentInputConnection?.performContextMenuAction(android.R.id.cut) }
+        items += "چسباندن" to { currentInputConnection?.performContextMenuAction(android.R.id.paste) }
+        items += "⬆ بالا" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP) }
+        items += "⬇ پایین" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN) }
+        items += "⬅ چپ" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT) }
+        items += "➡ راست" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        items += "ابتدای خط" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME) }
+        items += "انتهای خط" to { sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END) }
+        items += "حذف کلمه" to { deleteWord() }
+        pv.editButtons = items.map { it.first }
+        editActions = items.map { it.second }
+    }
+
+    private fun doUndo() {
+        if (undoBuffer.isEmpty()) return
+        currentInputConnection?.commitText(undoBuffer, 1)
+        undoBuffer = ""
+    }
+
+    private fun deleteWord() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return
+        var i = before.length
+        while (i > 0 && before[i - 1] == ' ') i--
+        while (i > 0 && before[i - 1].isLetterOrDigit()) i--
+        val n = before.length - i
+        if (n <= 0) return
+        if (prefs.undoButton) undoBuffer = (before.substring(i) + undoBuffer).take(200)
+        ic.deleteSurroundingText(n, 0)
+    }
+
+    private fun startVoiceInput() {
+        try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            val voice = imm.inputMethodList.firstOrNull { it.id.contains("voice", ignoreCase = true) }
+            if (voice != null && Build.VERSION.SDK_INT >= 28) {
+                switchInputMethod(voice.id)
+            } else {
+                imm.showInputMethodPicker()
+            }
+        } catch (e: Exception) {
+            // no voice IME available
+        }
+    }
+
+    // ------------------------------------------------------------ emoji search / suggestions
+
+    private fun enterSearch() {
+        searchMode = true
+        searchQuery = ""
+        showKeyboard()
+        stripView?.visibility = View.VISIBLE
+        updateSearchStrip()
+    }
+
+    private fun exitSearch() {
+        if (searchMode) {
+            searchMode = false
+            searchQuery = ""
+        }
+        stripView?.visibility = View.GONE
+    }
+
+    private fun updateSearchStrip() {
+        val q = searchQuery
+        val results = if (q.isEmpty()) {
+            emptyList()
+        } else {
+            EmojiData.KEYWORDS.entries
+                .filter { it.key.contains(q) }
+                .flatMap { it.value }
+                .distinct()
+                .take(8)
+        }
+        stripView?.items = results
+        stripView?.hintText = if (q.isEmpty()) "اسم ایموجی را بنویس…" else "جستجو: $q"
+    }
+
+    private fun currentWord(): String {
+        val ic = currentInputConnection ?: return ""
+        val before = ic.getTextBeforeCursor(24, 0)?.toString() ?: return ""
+        var i = before.length
+        while (i > 0 && before[i - 1].isLetter()) i--
+        return before.substring(i)
+    }
+
+    private fun updateWordSuggestion() {
+        if (searchMode) return
+        val strip = stripView ?: return
+        if (!prefs.emojiWordSuggest) {
+            strip.visibility = View.GONE
+            return
+        }
+        val matches = EmojiData.KEYWORDS[currentWord()]
+        if (matches != null) {
+            strip.items = matches
+            strip.hintText = ""
+            strip.visibility = View.VISIBLE
+        } else {
+            strip.visibility = View.GONE
+        }
+    }
+
+    // ------------------------------------------------------------ layout modes
+
+    private fun applyLayoutMode() {
+        val root = rootView ?: return
+        val w = resources.displayMetrics.widthPixels
+        var left = 0
+        var right = 0
+        var bottom = 0
+        if (prefs.oneHanded) {
+            val pad = (w * 0.16f).toInt()
+            if (prefs.oneHandedSide == "right") left = pad else right = pad
+        } else if (prefs.floating) {
+            val pad = (w * 0.10f).toInt()
+            left = pad
+            right = pad
+            bottom = (90 * resources.displayMetrics.density).toInt()
+        }
+        root.setPadding(left, root.paddingTop, right, root.paddingBottom)
+        bottomSpacer?.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, bottom
+        )
+        bottomSpacer?.visibility = if (bottom > 0) View.VISIBLE else View.GONE
     }
 
     private fun showKeyboard() {
@@ -198,6 +419,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     /** Save the current clipboard content into the history (newest first, max 50). */
     private fun captureClip() {
+        if (prefs.incognito) return
         val current = currentClipText() ?: return
         val history = prefs.clipHistory
         if (history.firstOrNull() == current) return
@@ -221,6 +443,30 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onKey(key: Key, useAlt: Boolean) {
         val ic = currentInputConnection ?: return
+        // emoji search mode: typed letters build the query instead of text
+        if (searchMode) {
+            when (key.type) {
+                KeyType.CHAR -> {
+                    if (!useAlt) {
+                        searchQuery += key.label
+                        updateSearchStrip()
+                    }
+                    return
+                }
+                KeyType.BACK -> {
+                    if (searchQuery.isEmpty()) exitSearch() else {
+                        searchQuery = searchQuery.dropLast(1)
+                        updateSearchStrip()
+                    }
+                    return
+                }
+                KeyType.SPACE, KeyType.ENTER -> {
+                    exitSearch()
+                    return
+                }
+                else -> Unit
+            }
+        }
         when (key.type) {
             KeyType.CHAR -> {
                 // double-tap: ص then ص again quickly becomes ض
@@ -240,7 +486,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                         return
                     }
                 }
-                val shifted = shift != ShiftState.OFF && !symbols
+                // auto-spacing: after ، ؛ ؟ a following letter gets its space (Persian)
+                if (prefs.autoSpacing && lang == Lang.FA && !useAlt && !symbols) {
+                    val prev = ic.getTextBeforeCursor(1, 0)?.toString()
+                    if (prev == "،" || prev == "؛" || prev == "؟") {
+                        ic.commitText(" ", 1)
+                    }
+                }
+                var autoCap = false
+                if (prefs.autoCapitalize && lang == Lang.EN && shift == ShiftState.OFF && !symbols && !useAlt) {
+                    val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                    autoCap = before.isEmpty() || before.endsWith(". ") || before.endsWith("? ") ||
+                        before.endsWith("! ") || before.endsWith("\n") || before == "\n"
+                }
+                val shifted = (shift != ShiftState.OFF || autoCap) && !symbols
                 val text = when {
                     useAlt -> key.alt ?: key.label
                     shifted && lang == Lang.EN -> key.label.uppercase()
@@ -248,6 +507,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     else -> key.label
                 }
                 ic.commitText(text, 1)
+                updateWordSuggestion()
                 lastCommitted = text
                 lastCommitTime = SystemClock.uptimeMillis()
                 if (shift == ShiftState.ONCE) {
@@ -266,16 +526,52 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     resetTap()
                     refresh()
                 } else {
+                    // text shortcut: the word before the cursor expands
+                    if (prefs.textShortcuts) {
+                        val word = currentWord()
+                        val expansion = prefs.shortcuts.firstOrNull { it.first == word }?.second
+                        if (expansion != null && word.isNotEmpty()) {
+                            ic.deleteSurroundingText(word.length, 0)
+                            ic.commitText(expansion, 1)
+                            ic.commitText(" ", 1)
+                            resetTap()
+                            return
+                        }
+                    }
+                    // double space becomes ". "
+                    if (prefs.doubleSpacePeriod) {
+                        val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                        if (before.length == 2 && before[1] == ' ' && (before[0].isLetterOrDigit())) {
+                            ic.deleteSurroundingText(1, 0)
+                            ic.commitText(". ", 1)
+                            if (prefs.autoCapitalize && lang == Lang.EN && shift == ShiftState.OFF) {
+                                shift = ShiftState.ONCE
+                                refresh()
+                            }
+                            resetTap()
+                            return
+                        }
+                    }
                     ic.commitText(" ", 1)
                     resetTap()
+                    stripView?.visibility = View.GONE
                 }
             }
 
             KeyType.BACK -> {
                 resetTap()
                 val selected = ic.getSelectedText(0)
+                if (prefs.undoButton) {
+                    val gone = if (!selected.isNullOrEmpty()) {
+                        selected.toString()
+                    } else {
+                        ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+                    }
+                    if (gone.isNotEmpty()) undoBuffer = (gone + undoBuffer).take(200)
+                }
                 if (!selected.isNullOrEmpty()) ic.commitText("", 1)
                 else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                if (!searchMode) stripView?.visibility = View.GONE
             }
 
             KeyType.ENTER -> {
@@ -314,6 +610,62 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 refresh()
             }
         }
+    }
+
+    override fun onDeleteChars(count: Int) {
+        val ic = currentInputConnection ?: return
+        if (count <= 0) return
+        if (prefs.undoButton) {
+            val gone = ic.getTextBeforeCursor(count, 0)?.toString() ?: ""
+            if (gone.isNotEmpty()) undoBuffer = (gone + undoBuffer).take(200)
+        }
+        ic.deleteSurroundingText(count, 0)
+        resetTap()
+    }
+
+    override fun onGlide(chars: List<String>) {
+        val ic = currentInputConnection ?: return
+        if (chars.size < 2) return
+        val dict = if (lang == Lang.FA) Words.FA else Words.EN
+        val input = chars.map { it.lowercase() }
+        var best: String? = null
+        var bestScore = 0.0
+        for (word in dict) {
+            val w = word.map { it.toString().lowercase() }
+            if (w.first() != input.first()) continue
+            val lcs = lcsLength(input, w)
+            var score = lcs.toDouble() / maxOf(input.size, w.size)
+            if (w.last() == input.last()) score += 0.15
+            if (score > bestScore) {
+                bestScore = score
+                best = word
+            }
+        }
+        val chosen = best ?: return
+        if (bestScore < 0.5) return
+        var out = chosen
+        if (lang == Lang.EN && shift != ShiftState.OFF) {
+            out = out.replaceFirstChar { it.uppercase() }
+        }
+        ic.commitText("$out ", 1)
+        resetTap()
+        if (shift == ShiftState.ONCE) {
+            shift = ShiftState.OFF
+            refresh()
+        }
+    }
+
+    private fun lcsLength(a: List<String>, b: List<String>): Int {
+        val dp = IntArray(b.size + 1)
+        for (i in 1..a.size) {
+            var prev = 0
+            for (j in 1..b.size) {
+                val tmp = dp[j]
+                dp[j] = if (a[i - 1] == b[j - 1]) prev + 1 else maxOf(dp[j], dp[j - 1])
+                prev = tmp
+            }
+        }
+        return dp[b.size]
     }
 
     private fun handleEnter() {

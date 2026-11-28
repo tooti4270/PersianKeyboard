@@ -37,4 +37,139 @@ class Prefs(context: Context) {
             ?.filter { it.isNotEmpty() }
             ?: emptyList()
         set(value) = sp.edit().putString("emoji_recents", value.joinToString("\u0001")).apply()
+
+    // ---------------------------------------------------------------
+    // Feature toggles — everything OFF by default (Ali's rule:
+    // nothing is enabled unless he turns it on in settings).
+    // ---------------------------------------------------------------
+
+    private fun bool(key: String, def: Boolean = false) = sp.getBoolean(key, def)
+    private fun boolSet(key: String, v: Boolean) = sp.edit().putBoolean(key, v).apply()
+
+    /** پیشنهاد کلیپ‌بورد بالای کیبورد */
+    var clipSuggestion: Boolean
+        get() = bool("f_clip_suggestion")
+        set(v) = boolSet("f_clip_suggestion", v)
+
+    /** پنل ویرایش متن در نوار ابزار */
+    var editPanel: Boolean
+        get() = bool("f_edit_panel")
+        set(v) = boolSet("f_edit_panel", v)
+
+    /** دکمه تایپ صوتی در پنل ویرایش */
+    var voiceInput: Boolean
+        get() = bool("f_voice")
+        set(v) = boolSet("f_voice", v)
+
+    /** انتخاب رنگ پوست ایموجی با نگه‌داشتن */
+    var skinTones: Boolean
+        get() = bool("f_skin_tones")
+        set(v) = boolSet("f_skin_tones", v)
+
+    /** جستجوی ایموجی با تایپ‌کردن */
+    var emojiSearch: Boolean
+        get() = bool("f_emoji_search")
+        set(v) = boolSet("f_emoji_search", v)
+
+    /** پیشنهاد ایموجی بر اساس کلمه‌ای که تایپ می‌شود */
+    var emojiWordSuggest: Boolean
+        get() = bool("f_emoji_word")
+        set(v) = boolSet("f_emoji_word", v)
+
+    /** تب شکلک‌های متنی (کائوموجی) */
+    var kaomoji: Boolean
+        get() = bool("f_kaomoji")
+        set(v) = boolSet("f_kaomoji", v)
+
+    /** ماشین‌حساب */
+    var calculator: Boolean
+        get() = bool("f_calc")
+        set(v) = boolSet("f_calc", v)
+
+    /** میانبرهای متنی */
+    var textShortcuts: Boolean
+        get() = bool("f_shortcuts")
+        set(v) = boolSet("f_shortcuts", v)
+
+    /** حالت ناشناس: نه کلیپ‌بورد ذخیره می‌شود نه ایموجی‌های اخیر */
+    var incognito: Boolean
+        get() = bool("f_incognito")
+        set(v) = boolSet("f_incognito", v)
+
+    /** کیبورد شناور */
+    var floating: Boolean
+        get() = bool("f_floating")
+        set(v) = boolSet("f_floating", v)
+
+    /** حالت یک‌دستی */
+    var oneHanded: Boolean
+        get() = bool("f_one_handed")
+        set(v) = boolSet("f_one_handed", v)
+
+    /** اصلاح خودکار فاصله‌گذاری علائم نگارشی */
+    var autoSpacing: Boolean
+        get() = bool("f_auto_spacing")
+        set(v) = boolSet("f_auto_spacing", v)
+
+    /** دو فاصله پشت سر هم = نقطه */
+    var doubleSpacePeriod: Boolean
+        get() = bool("f_double_space")
+        set(v) = boolSet("f_double_space", v)
+
+    /** شروع خودکار جمله با حرف بزرگ (انگلیسی) */
+    var autoCapitalize: Boolean
+        get() = bool("f_auto_cap")
+        set(v) = boolSet("f_auto_cap", v)
+
+    /** دکمه واگرد برای برگرداندن متن پاک‌شده */
+    var undoButton: Boolean
+        get() = bool("f_undo")
+        set(v) = boolSet("f_undo", v)
+
+    /** پاک‌کردن با کشیدن از دکمه حذف */
+    var dragDelete: Boolean
+        get() = bool("f_drag_delete")
+        set(v) = boolSet("f_drag_delete", v)
+
+    /** تایپ با کشیدن انگشت (گلاید) */
+    var glideTyping: Boolean
+        get() = bool("f_glide")
+        set(v) = boolSet("f_glide", v)
+
+    /** "right" or "left" — which side the one-handed keyboard sticks to */
+    var oneHandedSide: String
+        get() = sp.getString("one_handed_side", "right") ?: "right"
+        set(v) = sp.edit().putString("one_handed_side", v).apply()
+
+    /** Keyboard height scale, percent 80..120 */
+    var heightPercent: Int
+        get() = sp.getInt("height_percent", 100)
+        set(v) = sp.edit().putInt("height_percent", v).apply()
+
+    var keySound: Boolean
+        get() = bool("key_sound", true)
+        set(v) = boolSet("key_sound", v)
+
+    var keyVibration: Boolean
+        get() = bool("key_vibration", true)
+        set(v) = boolSet("key_vibration", v)
+
+    /** Vibration strength, percent 20..100 */
+    var vibrationStrength: Int
+        get() = sp.getInt("vibration_strength", 100)
+        set(v) = sp.edit().putInt("vibration_strength", v).apply()
+
+    /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
+    var shortcuts: List<Pair<String, String>>
+        get() = (sp.getString("shortcuts", "") ?: "")
+            .split("\u0001")
+            .filter { it.isNotEmpty() }
+            .mapNotNull { e ->
+                val i = e.indexOf('\u0002')
+                if (i > 0) e.substring(0, i) to e.substring(i + 1) else null
+            }
+        set(value) = sp.edit().putString(
+            "shortcuts",
+            value.joinToString("\u0001") { "${it.first}\u0002${it.second}" }
+        ).apply()
 }

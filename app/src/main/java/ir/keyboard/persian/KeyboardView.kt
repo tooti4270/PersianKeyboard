@@ -28,9 +28,13 @@ class KeyboardView(context: Context) : View(context) {
 
     interface Listener {
         fun onKey(key: Key, useAlt: Boolean)
+        fun onDeleteChars(count: Int) {}
+        fun onGlide(chars: List<String>) {}
     }
 
     var listener: Listener? = null
+
+    private val prefs by lazy { Prefs(context) }
 
     private var rows: List<Row> = emptyList()
     private var theme: KbTheme = KbTheme.LIGHT
@@ -106,11 +110,12 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun buzz(ms: Long) {
         try {
+            if (!prefs.keyVibration) return
             val v = vibrator ?: return
             if (!v.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= 26) {
-                // DEFAULT_AMPLITUDE: full device strength, clearly feelable
-                v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+                val amplitude = (255 * prefs.vibrationStrength / 100).coerceIn(20, 255)
+                v.vibrate(VibrationEffect.createOneShot(ms, amplitude))
             } else {
                 @Suppress("DEPRECATION")
                 v.vibrate(ms)
@@ -122,6 +127,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun click() {
         try {
+            if (!prefs.keySound) return
             audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
         } catch (e: Exception) {
             // ignore
@@ -135,6 +141,8 @@ class KeyboardView(context: Context) : View(context) {
     private var consumed = false
     private var downX = 0f
     private var downY = 0f
+    private val glideSeq = mutableListOf<KeyBox>()
+    private var backDragDeleted = 0
 
     // ---- key preview bubble ----
     private var previewBox: KeyBox? = null
@@ -221,7 +229,8 @@ class KeyboardView(context: Context) : View(context) {
             height += rowHeight(row)
             if (i > 0) height += rowGap
         }
-        setMeasuredDimension(width, height.toInt())
+        val scale = prefs.heightPercent / 100f
+        setMeasuredDimension(width, (height * scale).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -419,6 +428,20 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     return true
                 }
+                // drag left from the delete key deletes progressively more text
+                if (i >= 0 && current != null && current.key.type == KeyType.BACK && prefs.dragDelete) {
+                    val dx = downX - e.getX(i)
+                    if (dx > dp(24f)) {
+                        val desired = ((dx - dp(24f)) / dp(13f)).toInt() + 1
+                        if (desired > backDragDeleted) {
+                            handler.removeCallbacks(repeatDelete)
+                            listener?.onDeleteChars(desired - backDragDeleted)
+                            backDragDeleted = desired
+                            buzz(12)
+                        }
+                    }
+                    return true
+                }
                 if (i >= 0 && current != null && !consumed && current.key.type != KeyType.BACK) {
                     val box = findBox(e.getX(i), e.getY(i))
                     if (box != null && box !== current && box.key.type != KeyType.BACK) {
@@ -426,6 +449,9 @@ class KeyboardView(context: Context) : View(context) {
                         longPressed = false
                         previewAlt = false
                         previewBox = if (box.key.type == KeyType.CHAR) box else null
+                        if (box.key.type == KeyType.CHAR && glideSeq.lastOrNull() !== box) {
+                            glideSeq += box
+                        }
                         handler.removeCallbacks(longPress)
                         handler.postDelayed(longPress, LONG_PRESS_MS)
                         invalidate()
@@ -452,6 +478,9 @@ class KeyboardView(context: Context) : View(context) {
         consumed = false
         longPressed = false
         previewAlt = false
+        backDragDeleted = 0
+        glideSeq.clear()
+        if (box.key.type == KeyType.CHAR) glideSeq += box
         previewBox = if (box.key.type == KeyType.CHAR) box else null
         haptic()
         buzz(20)
@@ -477,10 +506,14 @@ class KeyboardView(context: Context) : View(context) {
         previewBox = null
         previewAlt = false
         longPressed = false
-        if (commit && box != null && !consumed) {
+        if (commit && prefs.glideTyping && glideSeq.size >= 2 && !wasLong) {
+            listener?.onGlide(glideSeq.map { it.key.label })
+        } else if (commit && box != null && !consumed) {
             if (wasLong && box.key.alt != null) listener?.onKey(box.key, true)
             else listener?.onKey(box.key, false)
         }
+        glideSeq.clear()
+        backDragDeleted = 0
         consumed = false
         invalidate()
     }
