@@ -91,7 +91,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun sp(v: Float) =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
-    fun setMode(m: PanelMode) {
+    fun showMode(m: PanelMode) {
         mode = m
         page = 0
         requestLayout()

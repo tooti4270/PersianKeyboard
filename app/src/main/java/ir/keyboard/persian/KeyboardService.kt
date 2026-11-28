@@ -150,7 +150,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             captureClip()
             pv.clipItems = mergedClipItems()
         }
-        pv.setMode(mode)
+        pv.showMode(mode)
         panelShown = true
         setInputView(pv)
     }
