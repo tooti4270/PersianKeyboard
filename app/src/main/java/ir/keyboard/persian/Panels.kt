@@ -240,6 +240,22 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         private set
 
     var onBack: (() -> Unit)? = null
+    var onDelete: (() -> Unit)? = null
+
+    private var deleteHeld = false
+    private val deleteRepeat = object : Runnable {
+        override fun run() {
+            if (deleteHeld) {
+                onDelete?.invoke()
+                handler.postDelayed(this, 55)
+            }
+        }
+    }
+
+    private fun deleteZone(x: Float, y: Float): Boolean =
+        (mode == PanelMode.EMOJI || mode == PanelMode.CLIPBOARD) &&
+            y >= height - bottomBarH &&
+            x >= width / 2f - dp(90f) && x <= width / 2f + dp(90f)
     var onEmoji: ((String) -> Unit)? = null
     var onClipItem: ((String) -> Unit)? = null
     var onClearHistory: (() -> Unit)? = null
@@ -448,6 +464,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         if (mode == PanelMode.EMOJI && showSearchButton && toneBase == null) {
             paint.textAlign = Paint.Align.LEFT
             canvas.drawText("🔍 جستجو", dp(16f), top + bottomBarH / 2f + dp(5f), paint)
+        }
+        if (mode == PanelMode.EMOJI || mode == PanelMode.CLIPBOARD) {
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = dp(16f)
+            paint.color = theme.text
+            canvas.drawText("⌫ حذف", width / 2f, top + bottomBarH / 2f + dp(5f), paint)
         }
         paint.textAlign = Paint.Align.LEFT
     }
@@ -1001,6 +1023,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (deleteZone(e.x, e.y)) {
+                    deleteHeld = true
+                    onDelete?.invoke()
+                    handler.postDelayed(deleteRepeat, 400)
+                    return true
+                }
                 stopFling()
                 scrollMoved = false
                 downTouchY = e.y
@@ -1045,6 +1073,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                deleteHeld = false
+                handler.removeCallbacks(deleteRepeat)
                 handler.removeCallbacks(longPress)
                 pendingItem = null
                 scrollMoved = false
@@ -1053,6 +1083,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                deleteHeld = false
+                handler.removeCallbacks(deleteRepeat)
                 handler.removeCallbacks(longPress)
                 handler.removeCallbacks(toneRunnable)
                 if (scrollMoved) {

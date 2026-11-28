@@ -117,6 +117,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
         val pv = PanelView(this, theme)
         pv.onBack = { showKeyboard() }
+        pv.onDelete = { deleteOneGlyph() }
         pv.emojiRecents = prefs.emojiRecents
         pv.clipPinned = prefs.clipPinned
         pv.onEmoji = { emoji ->
@@ -820,6 +821,26 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 refresh()
             }
         }
+    }
+
+    /** Delete one visible glyph before the cursor (a whole emoji, not half). */
+    private fun deleteOneGlyph() {
+        val ic = currentInputConnection ?: return
+        val before = try {
+            ic.getTextBeforeCursor(4, 0)?.toString()
+        } catch (e: Exception) {
+            null
+        } ?: ""
+        if (before.isEmpty()) return
+        val last = before.length - 1
+        val n = if (last >= 1 && before[last - 1].isHighSurrogate() &&
+            before[last].isLowSurrogate()
+        ) {
+            2
+        } else {
+            1
+        }
+        onDeleteChars(n)
     }
 
     override fun onDeleteChars(count: Int) {
