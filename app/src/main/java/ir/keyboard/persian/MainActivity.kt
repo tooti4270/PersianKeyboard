@@ -79,6 +79,7 @@ class MainActivity : Activity() {
             }
         }
         showHome()
+        maybeShowWhatsNew()
         if (prefs.autoUpdateCheck) checkUpdate()
     }
 
@@ -174,6 +175,13 @@ class MainActivity : Activity() {
                 setTextColor(colSub)
             }
             addView(updateStatusView)
+            updateNotesView = TextView(this@MainActivity).apply {
+                textSize = 13f
+                setTextColor(colText)
+                setPadding(0, dp(6), 0, dp(2))
+                visibility = View.GONE
+            }
+            addView(updateNotesView)
             updateButton = actionButton("بررسی به‌روزرسانی") { onUpdateButton() }
             addView(updateButton)
             addView(switchRow(
@@ -526,6 +534,7 @@ class MainActivity : Activity() {
             if (resultCode == RESULT_OK) {
                 prefs.unlockedUntil = System.currentTimeMillis() + 5 * 60_000L
                 showHome()
+                maybeShowWhatsNew()
                 if (prefs.autoUpdateCheck) checkUpdate()
             } else {
                 finish()
@@ -998,8 +1007,42 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ in-app update
 
     private var updateStatusView: TextView? = null
+    private var updateNotesView: TextView? = null
     private var updateButton: Button? = null
     private var latestRemoteCode = -1
+    private var latestRemoteNotes = ""
+
+    /** After an update, show once what changed in the version just installed. */
+    private fun maybeShowWhatsNew() {
+        val cur = currentVersionCode()
+        if (cur <= 0) return
+        val seen = prefs.lastSeenVersion
+        if (seen == 0) {
+            prefs.lastSeenVersion = cur
+            return
+        }
+        if (cur <= seen) return
+        prefs.lastSeenVersion = cur
+        var notes = ""
+        if (prefs.pendingWhatsNewCode == cur) {
+            notes = prefs.pendingWhatsNew
+        }
+        if (notes.isBlank()) {
+            notes = try {
+                assets.open("whatsnew.txt").bufferedReader().readText().trim()
+            } catch (e: Exception) {
+                ""
+            }
+        }
+        prefs.pendingWhatsNew = ""
+        prefs.pendingWhatsNewCode = 0
+        if (notes.isBlank()) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("در نسخهٔ ${currentVersionName()} چه خبر است؟ 🎉")
+            .setMessage(notes)
+            .setPositiveButton("فهمیدم") { d, _ -> d.dismiss() }
+            .show()
+    }
 
     private fun currentVersionCode(): Int = try {
         @Suppress("DEPRECATION")
@@ -1031,11 +1074,17 @@ class MainActivity : Activity() {
                 val json = JSONObject(conn.inputStream.bufferedReader().readText())
                 val remote = json.getInt("versionCode")
                 val remoteName = json.optString("versionName", "")
+                val remoteNotes = json.optString("notes", "")
                 runOnUiThread {
                     latestRemoteCode = remote
+                    latestRemoteNotes = remoteNotes
                     if (remote > currentVersionCode()) {
                         updateStatusView?.text = "نسخهٔ جدید آماده است: $remoteName 🎉"
                         updateButton?.text = "دانلود و نصب نسخهٔ جدید"
+                        if (remoteNotes.isNotBlank()) {
+                            updateNotesView?.text = "تغییرات این نسخه:\n$remoteNotes"
+                            updateNotesView?.visibility = View.VISIBLE
+                        }
                     } else {
                         updateStatusView?.text = "برنامه به‌روز است ✓ (نسخه ${currentVersionName()})"
                         updateButton?.text = "بررسی به‌روزرسانی"
@@ -1050,6 +1099,10 @@ class MainActivity : Activity() {
     }
 
     private fun downloadAndInstall() {
+        if (latestRemoteNotes.isNotBlank() && latestRemoteCode > 0) {
+            prefs.pendingWhatsNew = latestRemoteNotes
+            prefs.pendingWhatsNewCode = latestRemoteCode
+        }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             try {
                 startActivity(

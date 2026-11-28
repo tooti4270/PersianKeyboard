@@ -27,7 +27,17 @@ jobs:
 
       - name: Write version.json
         run: |
-          printf '{"versionCode": %s, "versionName": "1.0.%s"}' "${{ github.run_number }}" "${{ github.run_number }}" > version.json
+          python3 - << 'PYEOF'
+          import json
+          notes = open("app/src/main/assets/whatsnew.txt", encoding="utf-8").read().strip()
+          data = {
+              "versionCode": int("${{ github.run_number }}"),
+              "versionName": "1.0.${{ github.run_number }}",
+              "notes": notes,
+          }
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False)
+          PYEOF
 
       - name: Prepare APK
         run: cp app/build/outputs/apk/release/app-release.apk PersianKeyboard.apk

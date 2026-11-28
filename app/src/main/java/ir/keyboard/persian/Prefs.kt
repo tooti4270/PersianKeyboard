@@ -293,6 +293,20 @@ class Prefs(context: Context) {
         e.apply()
     }
 
+    /** Last app versionCode the user has seen (for the post-update dialog). */
+    var lastSeenVersion: Int
+        get() = sp.getInt("last_seen_version", 0)
+        set(v) = sp.edit().putInt("last_seen_version", v).apply()
+
+    /** Release notes saved at download time, shown once after the update lands. */
+    var pendingWhatsNew: String
+        get() = sp.getString("pending_whatsnew", "") ?: ""
+        set(v) = sp.edit().putString("pending_whatsnew", v).apply()
+
+    var pendingWhatsNewCode: Int
+        get() = sp.getInt("pending_whatsnew_code", 0)
+        set(v) = sp.edit().putInt("pending_whatsnew_code", v).apply()
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")
