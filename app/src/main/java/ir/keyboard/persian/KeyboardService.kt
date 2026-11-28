@@ -295,6 +295,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     // ------------------------------------------------------------ toolbar & panels
 
     private fun onToolbarAction(action: ToolbarAction) {
+        pendingOriginal = null
+        pendingCorrected = null
         when (action) {
             ToolbarAction.EMOJI -> showPanel(PanelMode.EMOJI)
             ToolbarAction.CLIPBOARD -> showPanel(PanelMode.CLIPBOARD)
@@ -483,6 +485,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var neighborCache: Map<Char, List<Char>> = emptyMap()
     private var neighborCacheLang: Lang? = null
 
+    // the last correction applied, so one backspace can undo it seamlessly
+    private var pendingOriginal: String? = null
+    private var pendingCorrected: String? = null
+
     /** Chars sitting next to each key on the current layout (fat-finger map). */
     private fun neighborMap(forLang: Lang): Map<Char, List<Char>> {
         if (neighborCacheLang == forLang && neighborCache.isNotEmpty()) return neighborCache
@@ -511,18 +517,60 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         return map
     }
 
-    /** Fix a word by swapping one letter for a neighbouring key's letter. */
-    private fun proximityFix(probe: String, dict: List<String>): String? {
+    /**
+     * The smart engine (غلط‌یاب مجاورتی): a weighted edit distance where
+     * swapping a letter for a NEIGHBOURING key's letter costs only 0.4 — a
+     * fat-finger slip — while a random letter costs 1.0. That lets it fix
+     * two slipped letters in one word, a slipped FIRST letter (the old
+     * same-first-letter filter hid those completely), an extra letter
+     * picked up on the way, or a transposition — and still rank the true
+     * word first. Dictionary order breaks ties (lists are common-first).
+     */
+    private fun smartFix(probe: String, dict: List<String>): String? {
         val neighbors = neighborMap(lang)
-        val dictSet = if (dict is java.util.HashSet<*>) dict else dict.toHashSet()
-        for (i in probe.indices) {
-            val options = neighbors[probe[i]] ?: continue
-            for (alt in options) {
-                val cand = probe.substring(0, i) + alt + probe.substring(i + 1)
-                if (dictSet.contains(cand)) return cand
+        val maxCost = when {
+            probe.length <= 3 -> 0.45f
+            probe.length <= 5 -> 1.05f
+            else -> 1.65f
+        }
+        var best: String? = null
+        var bestScore = Float.MAX_VALUE
+        for (cand in dict) {
+            if (kotlin.math.abs(cand.length - probe.length) > 2) continue
+            val d = weightedDistance(probe, cand, neighbors)
+            if (d <= 0f || d > maxCost) continue
+            val score = d - if (cand.firstOrNull() == probe.firstOrNull()) 0.05f else 0f
+            if (score < bestScore - 0.001f) {
+                best = cand
+                bestScore = score
             }
         }
-        return null
+        return best
+    }
+
+    /** Damerau-Levenshtein with keyboard-aware substitution costs. */
+    private fun weightedDistance(a: String, b: String, neighbors: Map<Char, List<Char>>): Float {
+        val n = a.length
+        val m = b.length
+        if (kotlin.math.abs(n - m) > 2) return 99f
+        val dp = Array(n + 1) { FloatArray(m + 1) }
+        for (i in 0..n) dp[i][0] = i.toFloat()
+        for (j in 0..m) dp[0][j] = j.toFloat()
+        for (i in 1..n) {
+            for (j in 1..m) {
+                val sub = when {
+                    a[i - 1] == b[j - 1] -> 0f
+                    neighbors[a[i - 1]]?.contains(b[j - 1]) == true -> 0.4f
+                    else -> 1f
+                }
+                var v = minOf(dp[i - 1][j] + 1f, dp[i][j - 1] + 1f, dp[i - 1][j - 1] + sub)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    v = minOf(v, dp[i - 2][j - 2] + 0.8f)
+                }
+                dp[i][j] = v
+            }
+        }
+        return dp[n][m]
     }
 
     private fun tryAutoCorrect(ic: InputConnection) {
@@ -534,6 +582,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             if (lang == Lang.FA) {
                 val normalized = word.replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
                 if (normalized != word) {
+                    pendingOriginal = word
+                    pendingCorrected = normalized
                     ic.deleteSurroundingText(word.length, 0)
                     ic.commitText(normalized, 1)
                     return
@@ -543,22 +593,22 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             val dict = if (lang == Lang.FA) Words.FA else Words.EN
             val probe = if (lang == Lang.EN) word.lowercase() else word
             if (dict.contains(probe)) return
-            val maxDist = if (probe.length >= 7) 2 else 1
-            var best: String? = null
-            var bestDist = maxDist + 1
-            for (cand in dict) {
-                if (cand.firstOrNull() != probe.firstOrNull()) continue
-                if (kotlin.math.abs(cand.length - probe.length) > maxDist) continue
-                val d = damerauLevenshtein(probe, cand)
-                if (d in 1..maxDist && d < bestDist) {
-                    best = cand
-                    bestDist = d
-                    if (d == 1) break
+            var fix: String? = null
+            if (prefs.smartCorrect) {
+                fix = smartFix(probe, dict)
+            } else {
+                val maxDist = if (probe.length >= 7) 2 else 1
+                var bestDist = maxDist + 1
+                for (cand in dict) {
+                    if (cand.firstOrNull() != probe.firstOrNull()) continue
+                    if (kotlin.math.abs(cand.length - probe.length) > maxDist) continue
+                    val d = damerauLevenshtein(probe, cand)
+                    if (d in 1..maxDist && d < bestDist) {
+                        fix = cand
+                        bestDist = d
+                        if (d == 1) break
+                    }
                 }
-            }
-            var fix = best
-            if (fix == null && prefs.smartCorrect) {
-                fix = proximityFix(probe, dict)
             }
             if (fix == null) return
             ic.deleteSurroundingText(word.length, 0)
@@ -567,6 +617,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             } else {
                 fix
             }
+            // one backspace right after this restores what he actually typed
+            pendingOriginal = word
+            pendingCorrected = out
             ic.commitText(out, 1)
         } catch (e: Exception) {
             // autocorrect must never break typing
@@ -1148,8 +1201,19 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 else -> Unit
             }
         }
+        if (key.type != KeyType.BACK) {
+            pendingOriginal = null
+            pendingCorrected = null
+        }
         when (key.type) {
             KeyType.CHAR -> {
+                // sentence punctuation also closes a word: correct it first,
+                // not only on space, so the fix feels invisible
+                if (prefs.autoCorrect && !useAlt && !symbols &&
+                    key.label.length == 1 && key.label[0] in ".,!?;:،؛؟"
+                ) {
+                    tryAutoCorrect(ic)
+                }
                 // double-tap: ص then ص again quickly becomes ض
                 if (prefs.doubleTapAlt && !useAlt && !symbols && shift == ShiftState.OFF && key.alt != null) {
                     val now = SystemClock.uptimeMillis()
@@ -1241,6 +1305,34 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
 
             KeyType.BACK -> {
+                // seamless undo: one backspace right after an auto-correction
+                // restores the word exactly as it was typed
+                val orig = pendingOriginal
+                val corr = pendingCorrected
+                pendingOriginal = null
+                pendingCorrected = null
+                if (orig != null && corr != null) {
+                    val tail = try {
+                        ic.getTextBeforeCursor(corr.length + 1, 0)?.toString()
+                    } catch (e: Exception) {
+                        null
+                    } ?: ""
+                    val trailing = when {
+                        tail == corr -> ""
+                        tail.length == corr.length + 1 && tail.startsWith(corr) ->
+                            tail.substring(corr.length)
+                        else -> null
+                    }
+                    if (trailing != null &&
+                        (trailing.isEmpty() || trailing == " " || trailing in ".,!?;:،؛؟")
+                    ) {
+                        ic.deleteSurroundingText(corr.length + trailing.length, 0)
+                        ic.commitText(orig + trailing, 1)
+                        resetTap()
+                        if (!searchMode) stripView?.visibility = View.GONE
+                        return
+                    }
+                }
                 resetTap()
                 val selected = ic.getSelectedText(0)
                 if (prefs.undoButton) {
@@ -1331,6 +1423,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onDeleteChars(count: Int) {
         val ic = currentInputConnection ?: return
         if (count <= 0) return
+        pendingOriginal = null
+        pendingCorrected = null
         if (searchMode) {
             // drag-delete while searching edits the query, not the document
             repeat(count) {
@@ -1354,6 +1448,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onGlide(chars: List<String>) {
         val ic = currentInputConnection ?: return
         if (chars.size < 2) return
+        pendingOriginal = null
+        pendingCorrected = null
         val dict = if (lang == Lang.FA) Words.FA else Words.EN
         val input = chars.map { it.lowercase() }
         var best: String? = null
