@@ -7,9 +7,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -83,18 +87,72 @@ class KeyboardView(context: Context) : View(context) {
         moveTo(20f, 8f); lineTo(16f, 12f); lineTo(20f, 16f)
     }
 
+    // ---- feedback: vibration + click sound ----
+    private val vibrator: Vibrator? by lazy {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+    private val audioManager: AudioManager? by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    private fun buzz(ms: Long) {
+        try {
+            val v = vibrator ?: return
+            if (!v.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createOneShot(ms, 100))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(ms)
+            }
+        } catch (e: Exception) {
+            // no vibration permission / hardware: stay silent
+        }
+    }
+
+    private fun click() {
+        try {
+            audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
     // ---- touch state ----
     private val handler = Handler(Looper.getMainLooper())
     private var activeBox: KeyBox? = null
     private var activePointerId = -1
     private var consumed = false
 
+    // ---- key preview bubble ----
+    private var previewBox: KeyBox? = null
+    private var previewAlt = false
+    private var longPressed = false
+
+    private fun altPreviewActive(): Boolean {
+        val box = activeBox ?: return false
+        // in shifted Persian the alt is already what a tap types, so no separate preview
+        return box.key.alt != null && !(shifted() && lang == Lang.FA)
+    }
+
     private val longPress = Runnable {
-        val box = activeBox ?: return@Runnable
-        if (box.key.alt != null) {
-            consumed = true
+        if (altPreviewActive()) {
+            // show the alt character in the preview bubble; it is typed on release
+            longPressed = true
+            previewAlt = true
+            previewBox = activeBox
+            buzz(25)
             haptic()
-            listener?.onKey(box.key, true)
+            invalidate()
         }
     }
 
@@ -183,6 +241,41 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(theme.background)
         for (box in boxes) drawKey(canvas, box)
+        drawPreview(canvas)
+    }
+
+    /** Magnified bubble above the pressed key: the char a tap types, or the alt char while long-pressing. */
+    private fun drawPreview(canvas: Canvas) {
+        val box = previewBox ?: return
+        val key = box.key
+        if (key.type != KeyType.CHAR) return
+        val text = if (previewAlt) key.alt ?: displayLabel(key) else displayLabel(key)
+        val r = box.rect
+
+        val bw = maxOf(r.width() * 1.15f, dp(54f))
+        val bh = dp(58f)
+        var cx = r.centerX()
+        cx = cx.coerceIn(padH + bw / 2, width - padH - bw / 2)
+        var bottom = r.top - dp(6f)
+        var top = bottom - bh
+        if (top < 0f) {
+            // top row: overlap the key itself rather than clipping off-screen
+            top = r.top + dp(2f)
+            bottom = top + bh
+        }
+        tmpRect.set(cx - bw / 2, top + shadowDy, cx + bw / 2, bottom + shadowDy)
+        keyPaint.color = theme.shadow
+        canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+        tmpRect.set(cx - bw / 2, top, cx + bw / 2, bottom)
+        keyPaint.color = if (previewAlt) theme.fnKey else theme.key
+        canvas.drawRoundRect(tmpRect, radius, radius, keyPaint)
+
+        textPaint.typeface = labelTypeface
+        textPaint.color = theme.text
+        textPaint.textSize = sp(30f)
+        val fm = textPaint.fontMetrics
+        val baseline = (top + bottom) / 2 - (fm.ascent + fm.descent) / 2
+        canvas.drawText(text, cx, baseline, textPaint)
     }
 
     private fun drawKey(canvas: Canvas, box: KeyBox) {
@@ -295,6 +388,9 @@ class KeyboardView(context: Context) : View(context) {
                     val box = findBox(e.getX(i), e.getY(i))
                     if (box != null && box !== current && box.key.type != KeyType.BACK) {
                         activeBox = box
+                        longPressed = false
+                        previewAlt = false
+                        previewBox = if (box.key.type == KeyType.CHAR) box else null
                         handler.removeCallbacks(longPress)
                         handler.postDelayed(longPress, LONG_PRESS_MS)
                         invalidate()
@@ -317,10 +413,16 @@ class KeyboardView(context: Context) : View(context) {
         activeBox = box
         activePointerId = pointerId
         consumed = false
+        longPressed = false
+        previewAlt = false
+        previewBox = if (box.key.type == KeyType.CHAR) box else null
         haptic()
+        buzz(12)
+        click()
         if (box.key.type == KeyType.BACK) {
             listener?.onKey(box.key, false)
             consumed = true
+            previewBox = null
             handler.postDelayed(repeatDelete, LONG_PRESS_MS)
         } else {
             handler.postDelayed(longPress, LONG_PRESS_MS)
@@ -332,9 +434,16 @@ class KeyboardView(context: Context) : View(context) {
         handler.removeCallbacks(longPress)
         handler.removeCallbacks(repeatDelete)
         val box = activeBox
+        val wasLong = longPressed
         activeBox = null
         activePointerId = -1
-        if (commit && box != null && !consumed) listener?.onKey(box.key, false)
+        previewBox = null
+        previewAlt = false
+        longPressed = false
+        if (commit && box != null && !consumed) {
+            if (wasLong && box.key.alt != null) listener?.onKey(box.key, true)
+            else listener?.onKey(box.key, false)
+        }
         consumed = false
         invalidate()
     }
