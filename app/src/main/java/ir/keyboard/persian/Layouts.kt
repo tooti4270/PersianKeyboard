@@ -1,6 +1,6 @@
 package ir.keyboard.persian
 
-enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG }
+enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS }
 
 enum class KeySize { NORMAL, NUMBER, SMALL }
 
@@ -35,13 +35,25 @@ object Layouts {
 
     private fun back() = Key("", type = KeyType.BACK, weight = 1.45f)
 
-    private fun bottom(symbolsLabel: String, comma: String, spaceLabel: String) = Row(
-        listOf(
+    private fun bottom(
+        symbolsLabel: String,
+        comma: String,
+        spaceLabel: String,
+        numbersKey: Boolean = true,
+    ) = Row(
+        listOfNotNull(
             Key(symbolsLabel, type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true),
+            // flagship-style 123 key beside the symbols key (Samsung has both):
+            // opens a dedicated numbers page with ENGLISH digits
+            if (numbersKey) {
+                Key("123", type = KeyType.NUMBERS, weight = 1.05f, size = KeySize.SMALL, fn = true)
+            } else {
+                null
+            },
             k(comma),
             // no separate language key (Ali asked to remove it):
             // long-pressing the space bar switches language instead
-            Key(spaceLabel, type = KeyType.SPACE, weight = 4.6f),
+            Key(spaceLabel, type = KeyType.SPACE, weight = if (numbersKey) 3.6f else 4.6f),
             k("."),
             Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
         )
@@ -103,11 +115,23 @@ object Layouts {
             Row(chars("@#\$_&-+()/")),
             Row(chars("*\"':;!~=%")),
             Row(chars(if (fa) "`|<>[]{}؟" else "`|<>[]{}?") + back()),
-            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English"),
+            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English", numbersKey = false),
         )
     }
 
-    fun get(lang: Lang, symbols: Boolean): List<Row> = when {
+    /** The 123 page: ENGLISH digits in both languages (Ali's request). */
+    fun numbers(lang: Lang): List<Row> {
+        val fa = lang == Lang.FA
+        return listOf(
+            digits("1234567890"),
+            Row(chars("-/:;()\$&@\"")),
+            Row(chars(".,?!'") + back()),
+            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English", numbersKey = false),
+        )
+    }
+
+    fun get(lang: Lang, symbols: Boolean, numbers: Boolean = false): List<Row> = when {
+        numbers -> numbers(lang)
         symbols -> symbols(lang)
         lang == Lang.FA -> persian
         else -> english

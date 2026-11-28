@@ -474,7 +474,7 @@ class KeyboardView(context: Context) : View(context) {
         }
 
         when (key.type) {
-            KeyType.CHAR, KeyType.SYMBOLS -> drawLabel(canvas, box)
+            KeyType.CHAR, KeyType.SYMBOLS, KeyType.NUMBERS -> drawLabel(canvas, box)
             KeyType.SPACE -> drawSpace(canvas, box)
             KeyType.SHIFT -> drawIcon(canvas, r, shiftPath, filled = shiftState != ShiftState.OFF)
             KeyType.BACK -> drawIcon(canvas, r, backPath)
@@ -565,6 +565,26 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val i = e.findPointerIndex(activePointerId)
                 val current = activeBox
+                // a quick flick on the space bar always switches language,
+                // even with the trackpad on (the trackpad owns slow drags);
+                // without this, turning the trackpad on silently killed
+                // his swipe-to-switch gesture
+                if (i >= 0 && current != null && !consumed && !spaceLongFired &&
+                    current.key.type == KeyType.SPACE
+                ) {
+                    val dx = e.getX(i) - downX
+                    val fast = SystemClock.uptimeMillis() - pressStartMs < 320
+                    if (kotlin.math.abs(dx) > dp(52f) && fast) {
+                        consumed = true
+                        handler.removeCallbacks(longPress)
+                        previewBox = null
+                        buzz(25)
+                        haptic()
+                        listener?.onKey(current.key, true)
+                        invalidate()
+                        return true
+                    }
+                }
                 // space trackpad: dragging on space moves the text cursor
                 if (i >= 0 && current != null && current.key.type == KeyType.SPACE &&
                     prefs.spaceTrackpad && !spaceLongFired

@@ -41,6 +41,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private var lang = Lang.FA
     private var symbols = false
+    private var numbers = false
     private var shift = ShiftState.OFF
 
     // double-tap on a paired letter types its alt (e.g. ص ص -> ض)
@@ -247,6 +248,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         symbols = false
+        numbers = false
         shift = ShiftState.OFF
         resetTap()
         exitSearch()
@@ -313,7 +315,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
         }
         keyboardView?.setState(
-            rows = Layouts.get(lang, symbols),
+            rows = Layouts.get(lang, symbols, numbers),
             theme = currentTheme(),
             lang = lang,
             symbols = symbols,
@@ -1578,6 +1580,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     lang = if (lang == Lang.FA) Lang.EN else Lang.FA
                     prefs.lang = lang
                     symbols = false
+                    numbers = false
                     shift = ShiftState.OFF
                     resetTap()
                     refresh()
@@ -1683,7 +1686,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
             KeyType.SYMBOLS -> {
                 resetTap()
-                symbols = !symbols
+                if (numbers) {
+                    // on the numbers page this key is the way back to letters
+                    numbers = false
+                } else {
+                    symbols = !symbols
+                }
+                shift = ShiftState.OFF
+                refresh()
+            }
+
+            KeyType.NUMBERS -> {
+                resetTap()
+                numbers = true
+                symbols = false
                 shift = ShiftState.OFF
                 refresh()
             }
@@ -1693,6 +1709,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 lang = if (lang == Lang.FA) Lang.EN else Lang.FA
                 prefs.lang = lang
                 symbols = false
+                numbers = false
                 shift = ShiftState.OFF
                 refresh()
             }
