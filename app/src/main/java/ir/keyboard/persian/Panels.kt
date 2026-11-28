@@ -48,7 +48,7 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(theme.bg)
+        canvas.drawColor(theme.background)
         val slots = slots()
         val slot = width / slots.size.toFloat()
         paint.color = theme.hint
@@ -94,11 +94,11 @@ class ChipView(context: Context, private val theme: KbTheme) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(theme.bg)
-        paint.color = theme.keyBg
+        canvas.drawColor(theme.background)
+        paint.color = theme.key
         rect.set(dp(8f), dp(4f), width - dp(8f), height - dp(4f))
         canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-        paint.color = theme.label
+        paint.color = theme.text
         paint.textSize = dp(14f)
         paint.textAlign = Paint.Align.RIGHT
         var t = "📋 چسباندن: " + text.replace("\n", " ")
@@ -145,7 +145,7 @@ class StripView(context: Context, private val theme: KbTheme) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(theme.bg)
+        canvas.drawColor(theme.background)
         paint.textAlign = Paint.Align.CENTER
         // "done" cell at the left edge ends search mode
         paint.color = theme.primary
@@ -158,7 +158,7 @@ class StripView(context: Context, private val theme: KbTheme) : View(context) {
         } else {
             val startX = dp(56f)
             val cellW = (width - startX) / maxOf(1, min(items.size, 8)).toFloat()
-            paint.color = theme.label
+            paint.color = theme.text
             items.take(8).forEachIndexed { i, item ->
                 paint.textSize = if (item.length > 2) dp(13f) else dp(24f)
                 val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2f
@@ -340,7 +340,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(theme.bg)
+        canvas.drawColor(theme.background)
         when (mode) {
             PanelMode.EMOJI -> drawEmoji(canvas)
             PanelMode.CLIPBOARD -> drawClipboard(canvas)
@@ -356,7 +356,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         canvas.drawText("⌨ بازگشت", dp(14f), headerH / 2f + dp(5f), paint)
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = dp(16f)
-        paint.color = theme.label
+        paint.color = theme.text
         canvas.drawText(title, width / 2f, headerH / 2f + dp(5f), paint)
         paint.textAlign = Paint.Align.LEFT
     }
@@ -434,11 +434,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 else -> EmojiData.CATEGORIES[t - 1].tabGlyph
             }
             if (t == tab) {
-                paint.color = theme.keyBg
+                paint.color = theme.key
                 rect.set(tabW * t + dp(4f), tabsTop + dp(4f), tabW * (t + 1) - dp(4f), tabsTop + tabsH - dp(4f))
                 canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
             }
-            paint.color = theme.label
+            paint.color = theme.text
             paint.textSize = if (glyph.length > 2) dp(13f) else dp(21f)
             val baseline = tabsTop + tabsH / 2f - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(glyph, tabW * t + tabW / 2f, baseline, paint)
@@ -452,7 +452,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val cellW = width / cols.toFloat()
         val rowH = cellH
         paint.textAlign = Paint.Align.CENTER
-        paint.color = theme.label
+        paint.color = theme.text
         paint.textSize = dp(17f)
         val start = page * 10
         for (i in 0 until 10) {
@@ -473,10 +473,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val w = width / variants.size.toFloat()
         paint.textAlign = Paint.Align.CENTER
         variants.forEachIndexed { i, v ->
-            paint.color = theme.keyBg
+            paint.color = theme.key
             rect.set(w * i + dp(4f), dp(6f), w * (i + 1) - dp(4f), headerH - dp(6f))
             canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-            paint.color = theme.label
+            paint.color = theme.text
             paint.textSize = dp(24f)
             val baseline = headerH / 2f - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(v, w * i + w / 2f, baseline, paint)
@@ -528,10 +528,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     paint.textAlign = Paint.Align.LEFT
                 }
                 is ClipRow.Item -> {
-                    paint.color = theme.keyBg
+                    paint.color = theme.key
                     rect.set(dp(8f), top + dp(4f), width - dp(8f), top + clipRowH - dp(4f))
                     canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-                    paint.color = theme.label
+                    paint.color = theme.text
                     paint.textSize = dp(15f)
                     paint.textAlign = Paint.Align.RIGHT
                     val prefix = if (row.pinned) "📌 " else ""
@@ -559,10 +559,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val w = width / 3f
         paint.textAlign = Paint.Align.CENTER
         labels.forEachIndexed { i, label ->
-            paint.color = theme.keyBg
+            paint.color = theme.key
             rect.set(w * i + dp(6f), dp(8f), w * (i + 1) - dp(6f), headerH - dp(8f))
             canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-            paint.color = theme.label
+            paint.color = theme.text
             paint.textSize = dp(13.5f)
             canvas.drawText(label, w * i + w / 2f, headerH / 2f + dp(5f), paint)
         }
@@ -580,10 +580,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         editButtons.forEachIndexed { i, label ->
             val r = i / cols
             val c = i % cols
-            paint.color = theme.keyBg
+            paint.color = theme.key
             rect.set(cellW * c + dp(5f), headerH + cellH * r + dp(5f), cellW * (c + 1) - dp(5f), headerH + cellH * (r + 1) - dp(5f))
             canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
-            paint.color = theme.label
+            paint.color = theme.text
             paint.textSize = dp(14.5f)
             val cy = headerH + cellH * r + cellH / 2f
             val baseline = cy - (paint.descent() + paint.ascent()) / 2f
@@ -603,10 +603,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun drawCalc(canvas: Canvas) {
         drawHeaderBackTitle(canvas, "ماشین‌حساب")
         // display
-        paint.color = theme.keyBg
+        paint.color = theme.key
         rect.set(dp(8f), headerH + dp(4f), width - dp(8f), headerH + dp(50f))
         canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-        paint.color = theme.label
+        paint.color = theme.text
         paint.textAlign = Paint.Align.RIGHT
         paint.textSize = dp(24f)
         canvas.drawText(if (calcExpr.isEmpty()) "0" else calcExpr, width - dp(20f), headerH + dp(38f), paint)
@@ -617,10 +617,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         calcRows.forEachIndexed { r, row ->
             row.forEachIndexed { c, label ->
                 if (label.isEmpty()) return@forEachIndexed
-                paint.color = if (label == "=" || label == "درج") theme.primary else theme.keyBg
+                paint.color = if (label == "=" || label == "درج") theme.primary else theme.key
                 rect.set(cellW * c + dp(4f), gridTop + cellH * r + dp(4f), cellW * (c + 1) - dp(4f), gridTop + cellH * (r + 1) - dp(4f))
                 canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-                paint.color = if (label == "=" || label == "درج") theme.bg else theme.label
+                paint.color = if (label == "=" || label == "درج") 0xFFFFFFFF.toInt() else theme.text
                 paint.textSize = dp(19f)
                 val cy = gridTop + cellH * r + cellH / 2f
                 val baseline = cy - (paint.descent() + paint.ascent()) / 2f

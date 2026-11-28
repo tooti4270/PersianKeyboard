@@ -8,6 +8,7 @@ data class KbTheme(
     val text: Int,
     val hint: Int,
     val shadow: Int,
+    val primary: Int = 0xFF6750A4.toInt(),
 ) {
     companion object {
         val LIGHT = KbTheme(
