@@ -44,6 +44,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KeySounds.ensure(this)
         prefs = Prefs(this)
         density = resources.displayMetrics.density
 

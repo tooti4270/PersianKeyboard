@@ -490,7 +490,7 @@ class KeyboardView(context: Context) : View(context) {
         if (box.key.type == KeyType.CHAR) glideSeq += box
         previewBox = if (box.key.type == KeyType.CHAR) box else null
         haptic()
-        buzz(20)
+        buzz(40)
         click()
         if (box.key.type == KeyType.BACK) {
             listener?.onKey(box.key, false)

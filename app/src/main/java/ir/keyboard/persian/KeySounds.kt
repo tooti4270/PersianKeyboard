@@ -31,9 +31,9 @@ object KeySounds {
     fun ensure(context: Context) {
         if (loaded) return
         try {
-            val dir = File(context.cacheDir, "keysounds").apply { mkdirs() }
+            val dir = File(context.cacheDir, "keysounds_v2").apply { mkdirs() }
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             val sp = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build()
@@ -56,7 +56,7 @@ object KeySounds {
         ensure(context)
         val id = soundIds[preset] ?: return
         try {
-            pool?.play(id, 0.7f, 0.7f, 1, 0, 1f)
+            pool?.play(id, 1f, 1f, 1, 0, 1f)
         } catch (e: Exception) {
             // ignore
         }
@@ -76,13 +76,16 @@ object KeySounds {
             else -> 0.090 // soft
         }
         val n = (sr * duration).toInt()
+        // each variant steps up a clear pitch ladder, so the 10 sounds of a
+        // family are unmistakably different from one another
+        val ladder = Math.pow(2.0, variant * 1.5 / 12.0) // +1.5 semitones per step
         val baseFreq = when (family) {
-            0 -> 170.0
-            1 -> 620.0
-            2 -> 300.0
-            3 -> 850.0
-            else -> 390.0
-        } * (0.92 + 0.016 * variant)
+            0 -> 130.0
+            1 -> 480.0
+            2 -> 190.0
+            3 -> 520.0
+            else -> 210.0
+        } * ladder
         val rnd = Random(preset * 7919L)
         val samples = ShortArray(n)
         var phase = 0.0
@@ -93,7 +96,7 @@ object KeySounds {
                 4 -> (1 - progress) * (1 - progress)
                 else -> Math.exp(-progress * 5.0)
             }
-            val freq = if (family == 1) baseFreq * (1.0 - 0.65 * progress) else baseFreq
+            val freq = if (family == 1) baseFreq * (1.0 - 0.7 * progress) else baseFreq
             phase += 2 * PI * freq / sr
             val tone = when (family) {
                 0 -> if (sin(phase) >= 0) 0.55 else -0.55 // square-ish click body

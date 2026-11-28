@@ -279,6 +279,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private val tabsH get() = dp(46f)
     private val cellH get() = dp(50f)
     private val clipRowH get() = dp(48f)
+    private val bottomBarH get() = dp(48f)
     private val clipRowsPerPage = 6
 
     fun showMode(m: PanelMode) {
@@ -302,11 +303,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = when (mode) {
-            PanelMode.EMOJI -> headerH + cellH * 5 + pagerH + tabsH
-            PanelMode.CLIPBOARD -> headerH + clipRowH * clipRowsPerPage + pagerH
-            PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f)
-            PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5
-            PanelMode.DASHBOARD -> headerH + clipRowH * dashRowsPerPage + pagerH
+            PanelMode.EMOJI -> headerH + cellH * 5 + pagerH + bottomBarH
+            PanelMode.CLIPBOARD -> headerH + clipRowH * clipRowsPerPage + pagerH + bottomBarH
+            PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
+            PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
+            PanelMode.DASHBOARD -> headerH + clipRowH * dashRowsPerPage + pagerH + bottomBarH
         }
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
     }
@@ -365,13 +366,28 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.CALC -> drawCalc(canvas)
             PanelMode.DASHBOARD -> drawDashboard(canvas)
         }
+        drawBottomBar(canvas)
+    }
+
+    /** FrostKeys-style bottom bar: back to the keyboard on the right, emoji search on the left. */
+    private fun drawBottomBar(canvas: Canvas) {
+        val top = height - bottomBarH
+        paint.color = theme.hint
+        paint.alpha = 60
+        canvas.drawRect(0f, top, width.toFloat(), top + 1f, paint)
+        paint.alpha = 255
+        paint.textAlign = Paint.Align.RIGHT
+        paint.textSize = dp(15f)
+        paint.color = theme.primary
+        canvas.drawText("⌨ بازگشت", width - dp(16f), top + bottomBarH / 2f + dp(5f), paint)
+        if (mode == PanelMode.EMOJI && showSearchButton && toneBase == null) {
+            paint.textAlign = Paint.Align.LEFT
+            canvas.drawText("🔍 جستجو", dp(16f), top + bottomBarH / 2f + dp(5f), paint)
+        }
+        paint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawHeaderBackTitle(canvas: Canvas, title: String) {
-        paint.textAlign = Paint.Align.LEFT
-        paint.textSize = dp(15f)
-        paint.color = theme.primary
-        canvas.drawText("⌨ بازگشت", dp(14f), headerH / 2f + dp(5f), paint)
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = dp(16f)
         paint.color = theme.text
@@ -395,19 +411,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         if (tb != null) {
             drawToneBar(canvas, tb)
         } else {
-            drawHeaderBackTitle(canvas, tabTitle())
-            if (showSearchButton) {
-                paint.textAlign = Paint.Align.RIGHT
-                paint.textSize = dp(14f)
-                paint.color = theme.primary
-                canvas.drawText("🔍 جستجو", width - dp(14f), headerH / 2f + dp(5f), paint)
-                paint.textAlign = Paint.Align.LEFT
-            }
+            drawTabs(canvas)
         }
         if (isKaomojiTab) {
             drawKaomojiGrid(canvas)
             drawPager(canvas, headerH + cellH * 5, page, pageCount())
-            drawTabs(canvas)
             return
         }
         val emojis = currentEmojis()
@@ -437,11 +445,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         }
         val pagerTop = headerH + cellH * 5
         drawPager(canvas, pagerTop, page, pageCount())
-        drawTabs(canvas)
     }
 
     private fun drawTabs(canvas: Canvas) {
-        val tabsTop = headerH + cellH * 5 + pagerH
+        val tabsTop = 0f
         val n = totalTabs
         val tabW = width / n.toFloat()
         paint.textAlign = Paint.Align.CENTER
@@ -453,12 +460,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             }
             if (t == tab) {
                 paint.color = theme.key
-                rect.set(tabW * t + dp(4f), tabsTop + dp(4f), tabW * (t + 1) - dp(4f), tabsTop + tabsH - dp(4f))
+                rect.set(tabW * t + dp(4f), tabsTop + dp(4f), tabW * (t + 1) - dp(4f), tabsTop + headerH - dp(4f))
                 canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
             }
             paint.color = theme.text
             paint.textSize = if (glyph.length > 2) dp(13f) else dp(21f)
-            val baseline = tabsTop + tabsH / 2f - (paint.descent() + paint.ascent()) / 2f
+            val baseline = tabsTop + headerH / 2f - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(glyph, tabW * t + tabW / 2f, baseline, paint)
         }
         paint.textAlign = Paint.Align.LEFT
@@ -887,36 +894,34 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             }
             return
         }
-        // near the header/grid boundary, an emoji cell wins over the header buttons
-        if (mode == PanelMode.EMOJI && toneBase == null && y >= headerH - dp(14f) && y < headerH + cellH) {
-            handleEmojiGridTap(x, y)
+        // bottom bar: back to the keyboard (right) / emoji search (left)
+        if (y >= height - bottomBarH) {
+            if (x > width - dp(170f)) {
+                onBack?.invoke()
+            } else if (mode == PanelMode.EMOJI && showSearchButton && x < dp(130f)) {
+                onSearch?.invoke()
+            }
             return
         }
-        // header: back (left) / clear-history (right, clipboard) / search (right, emoji)
+        // header zone: emoji category tabs / clipboard clear-history
         if (y < headerH) {
-            if (x < dp(120f)) {
-                onBack?.invoke()
+            if (mode == PanelMode.EMOJI) {
+                val n = totalTabs
+                val t = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
+                if (t != tab) {
+                    tab = t
+                    page = 0
+                    invalidate()
+                }
             } else if (mode == PanelMode.CLIPBOARD && x > width - dp(170f)) {
                 onClearHistory?.invoke()
-            } else if (mode == PanelMode.EMOJI && showSearchButton && x > width - dp(120f)) {
-                onSearch?.invoke()
             }
             return
         }
         when (mode) {
             PanelMode.EMOJI -> {
                 val pagerTop = headerH + cellH * 5
-                val tabsTop = pagerTop + pagerH
                 when {
-                    y >= tabsTop -> {
-                        val n = totalTabs
-                        val t = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
-                        if (t != tab) {
-                            tab = t
-                            page = 0
-                            invalidate()
-                        }
-                    }
                     y >= pagerTop -> {
                         if (x < width / 3f) {
                             if (page > 0) { page--; invalidate() }
