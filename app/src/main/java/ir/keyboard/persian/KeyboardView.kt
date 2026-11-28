@@ -229,7 +229,9 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        var height = padTop + padBottom + bottomInset
+        // only part of the nav-bar inset is kept as bottom clearance, so the
+        // keyboard sits tighter to the bottom edge (Ali asked to compact it upward)
+        var height = padTop + padBottom + (bottomInset * 0.35f).toInt()
         rows.forEachIndexed { i, row ->
             height += rowHeight(row)
             if (i > 0) height += rowGap
