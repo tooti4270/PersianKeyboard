@@ -42,19 +42,77 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * density).toInt()
 
+    private var currentPage = "home"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         KeySounds.ensure(this)
         prefs = Prefs(this)
         density = resources.displayMetrics.density
+        showHome()
+    }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setBackgroundColor(colBg)
-            setPadding(dp(16), dp(16), dp(16), dp(24))
+    override fun onBackPressed() {
+        if (currentPage != "home") showHome() else super.onBackPressed()
+    }
+
+    private fun newRoot(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        setBackgroundColor(colBg)
+        setPadding(dp(16), dp(16), dp(16), dp(24))
+    }
+
+    private fun pageScroll(root: LinearLayout) = ScrollView(this).apply {
+        setBackgroundColor(colBg)
+        addView(root)
+    }
+
+    private fun backHeader(title: String): View {
+        val r = row()
+        r.addView(Button(this).apply {
+            text = "‹ بازگشت"
+            setOnClickListener { showHome() }
+        })
+        r.addView(TextView(this@MainActivity).apply {
+            text = title
+            textSize = 20f
+            setTextColor(colText)
+            setPadding(dp(10), 0, dp(10), 0)
+        })
+        return r
+    }
+
+    private fun navCard(icon: String, title: String, desc: String, onClick: () -> Unit): View {
+        val c = card()
+        c.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            setMargins(dp(4), dp(4), dp(4), dp(4))
         }
+        c.isClickable = true
+        c.setOnClickListener { onClick() }
+        c.addView(TextView(this).apply {
+            text = icon
+            textSize = 30f
+        })
+        c.addView(TextView(this@MainActivity).apply {
+            text = title
+            textSize = 17f
+            setTextColor(colText)
+            setPadding(0, dp(6), 0, dp(2))
+        })
+        c.addView(TextView(this@MainActivity).apply {
+            text = desc
+            textSize = 12f
+            setTextColor(colSub)
+        })
+        return c
+    }
 
+    // ------------------------------------------------------------ home page
+
+    private fun showHome() {
+        currentPage = "home"
+        val root = newRoot()
         root.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             textSize = 24f
@@ -62,13 +120,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         })
         root.addView(TextView(this).apply {
-            text = "تنظیمات کیبورد — همه قابلیت‌ها به‌صورت پیش‌فرض خاموش‌اند؛ هرکدام را خواستی روشن کن."
+            text = "صفحه اصلی — یکی از بخش‌ها را انتخاب کن."
             textSize = 13f
             setTextColor(colSub)
             setPadding(0, 0, 0, dp(12))
         })
-
-        // ------------------------------------------------ راه‌اندازی
         root.addView(section("راه‌اندازی"))
         root.addView(card().apply {
             addView(row().apply {
@@ -80,41 +136,42 @@ class MainActivity : Activity() {
                 })
             })
         })
+        root.addView(section("بخش‌ها"))
+        root.addView(row().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(navCard("⚙️", "تنظیمات", "همه سوییچ‌ها و قابلیت‌ها") { showSettings() })
+            addView(navCard("🎨", "تم‌ها", "۲۰ تم رنگی کیبورد") { showThemes() })
+        })
+        root.addView(row().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(navCard("🔊", "صدای کلید", "۵۰ صدای فشردن کلید") { showSounds() })
+            addView(navCard("⌨️", "تست کیبورد", "اینجا تایپ و امتحان کن") { showTest() })
+        })
+        root.addView(TextView(this).apply {
+            text = "داخل خود کیبورد هم با دکمهٔ ⚙ داشبورد باز می‌شود: ابزارها، تم‌ها و تنظیمات سریع."
+            textSize = 12f
+            setTextColor(colSub)
+            setPadding(dp(4), dp(14), dp(4), 0)
+        })
+        setContentView(pageScroll(root))
+    }
 
-        // ------------------------------------------------ ظاهر
+    // ------------------------------------------------------------ settings page
+
+    private fun showSettings() {
+        currentPage = "settings"
+        val root = newRoot()
+        root.addView(backHeader("تنظیمات"))
+
         root.addView(section("ظاهر"))
         root.addView(card().apply {
-            addView(label("تم"))
-            val group = RadioGroup(this@MainActivity)
-            val themeOptions = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
-            themeOptions.forEach { (value, title) ->
-                group.addView(RadioButton(this@MainActivity).apply {
-                    id = View.generateViewId()
-                    tag = value
-                    setTextColor(colText)
-                    isChecked = prefs.theme == value
-                    val dotColor = Themes.byId(value)?.primary
-                    text = if (dotColor != null) {
-                        android.text.SpannableString("●  $title").apply {
-                            setSpan(
-                                android.text.style.ForegroundColorSpan(dotColor),
-                                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                            )
-                        }
-                    } else {
-                        title
-                    }
-                })
-            }
-            group.setOnCheckedChangeListener { g, checkedId ->
-                (g.findViewById<View>(checkedId)?.tag as? String)?.let { prefs.theme = it }
-            }
-            addView(group)
-            addView(divider())
             addView(seekRow("ارتفاع کیبورد", 80, 120, prefs.heightPercent, "%") { prefs.heightPercent = it })
         })
 
-        // ------------------------------------------------ صدا و لرزش
         root.addView(section("صدا و لرزش"))
         root.addView(card().apply {
             addView(switchRow("صدای کلیدها", "صدای کلیک هنگام تایپ", prefs.keySound) { prefs.keySound = it })
@@ -124,13 +181,6 @@ class MainActivity : Activity() {
             addView(seekRow("شدت لرزش", 20, 100, prefs.vibrationStrength, "%") { prefs.vibrationStrength = it })
         })
 
-        // ------------------------------------------------ صدای فشردن کلید
-        root.addView(section("صدای فشردن کلید"))
-        val soundCard = card()
-        root.addView(soundCard)
-        buildSoundPicker(soundCard)
-
-        // ------------------------------------------------ تایپ هوشمند
         root.addView(section("تایپ هوشمند"))
         root.addView(card().apply {
             addView(switchRow("تایپ با کشیدن انگشت (گلاید)", "انگشت را روی حروف بکش تا کلمه ساخته شود", prefs.glideTyping) { prefs.glideTyping = it })
@@ -148,7 +198,6 @@ class MainActivity : Activity() {
             addView(switchRow("میانبرهای متنی", "کلمه کوتاه تایپ کن، متن کاملش بیاید (پایین صفحه تعریف می‌شود)", prefs.textShortcuts) { prefs.textShortcuts = it })
         })
 
-        // ------------------------------------------------ قابلیت‌ها
         root.addView(section("قابلیت‌ها"))
         root.addView(card().apply {
             addView(switchRow("پیشنهاد کلیپ‌بورد", "متن کپی‌شده بالای کیبورد پیشنهاد شود", prefs.clipSuggestion) { prefs.clipSuggestion = it })
@@ -180,7 +229,6 @@ class MainActivity : Activity() {
             addView(switchRow("کیبورد شناور", "کیبورد کوچک و وسط صفحه با فاصله از لبه‌ها", prefs.floating) { prefs.floating = it })
         })
 
-        // ------------------------------------------------ ایموجی و پنل‌ها
         root.addView(section("ایموجی و پنل‌ها"))
         root.addView(card().apply {
             addView(switchRow("جستجوی ایموجی", "با تایپ‌کردن کلمه، ایموجی پیدا کن", prefs.emojiSearch) { prefs.emojiSearch = it })
@@ -194,25 +242,83 @@ class MainActivity : Activity() {
             addView(switchRow("ماشین‌حساب", "ماشین‌حساب در پنل ویرایش", prefs.calculator) { prefs.calculator = it })
         })
 
-        // ------------------------------------------------ میانبرهای متنی
         root.addView(section("میانبرهای متنی"))
         val shortcutCard = card()
         root.addView(shortcutCard)
         buildShortcutList(shortcutCard)
 
-        // ------------------------------------------------ امتحان
-        root.addView(section("امتحان"))
+        setContentView(pageScroll(root))
+    }
+
+    // ------------------------------------------------------------ themes page
+
+    private fun showThemes() {
+        currentPage = "themes"
+        val root = newRoot()
+        root.addView(backHeader("تم‌ها"))
+        root.addView(card().apply {
+            val group = RadioGroup(this@MainActivity)
+            val themeOptions = listOf("system" to "مطابق سیستم") + Themes.ALL.map { it.id to it.name }
+            themeOptions.forEach { (value, title) ->
+                group.addView(RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId()
+                    tag = value
+                    setTextColor(colText)
+                    isChecked = prefs.theme == value
+                    val dotColor = Themes.byId(value)?.primary
+                    text = if (dotColor != null) {
+                        android.text.SpannableString("●  $title").apply {
+                            setSpan(
+                                android.text.style.ForegroundColorSpan(dotColor),
+                                0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                        }
+                    } else {
+                        title
+                    }
+                })
+            }
+            group.setOnCheckedChangeListener { g, checkedId ->
+                (g.findViewById<View>(checkedId)?.tag as? String)?.let { prefs.theme = it }
+            }
+            addView(group)
+        })
+        setContentView(pageScroll(root))
+    }
+
+    // ------------------------------------------------------------ sounds page
+
+    private fun showSounds() {
+        currentPage = "sounds"
+        val root = newRoot()
+        root.addView(backHeader("صدای فشردن کلید"))
+        val soundCard = card()
+        root.addView(soundCard)
+        buildSoundPicker(soundCard)
+        setContentView(pageScroll(root))
+    }
+
+    // ------------------------------------------------------------ test page
+
+    private fun showTest() {
+        currentPage = "test"
+        val root = newRoot()
+        root.addView(backHeader("تست کیبورد"))
         root.addView(card().apply {
             addView(EditText(this@MainActivity).apply {
                 hint = "اینجا بنویسید…"
                 setTextColor(colText)
+                minLines = 4
+                gravity = Gravity.TOP
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "اگه کیبورد فارسی باز نشد، از صفحه اصلی «انتخاب کیبورد» را بزن."
+                textSize = 12f
+                setTextColor(colSub)
+                setPadding(0, dp(8), 0, 0)
             })
         })
-
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(colBg)
-            addView(root)
-        })
+        setContentView(pageScroll(root))
     }
 
     // ------------------------------------------------------------ building blocks
