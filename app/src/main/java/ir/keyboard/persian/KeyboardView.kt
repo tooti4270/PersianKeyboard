@@ -63,7 +63,13 @@ class KeyboardView(context: Context) : View(context) {
     private val rowGap get() = dp(5f) * theme.gapScale
     private val keyH = dp(50f)
     private val shortKeyH = dp(40f)
-    private val radius get() = dp(theme.keyRadius)
+    private val radius: Float
+        get() = when (prefs.keyShape) {
+            "square" -> dp(2f)
+            "round" -> dp(18f)
+            "circle" -> keyH / 2f
+            else -> dp(theme.keyRadius)
+        }
     private val shadowDy get() = dp(theme.shadowDp)
     private val bgPaint = Paint()
 
@@ -475,7 +481,7 @@ class KeyboardView(context: Context) : View(context) {
                 KeySize.SMALL -> 14f
                 KeySize.NORMAL -> if (lang == Lang.FA) 24f else 22f
             }
-        )
+        ) * (prefs.keyTextScale / 100f)
         textPaint.textSize = if (box === activeBox) baseSize * 1.15f else baseSize
         val fm = textPaint.fontMetrics
         val baseline = r.centerY() - (fm.ascent + fm.descent) / 2
@@ -487,7 +493,7 @@ class KeyboardView(context: Context) : View(context) {
             val hint = if (shifted() && lang == Lang.FA) key.label else alt
             hintPaint.typeface = labelTypeface
             hintPaint.color = theme.hint
-            hintPaint.textSize = sp(10f)
+            hintPaint.textSize = sp(10f) * (prefs.keyTextScale / 100f)
             canvas.drawText(hint, r.left + dp(5f), r.top + dp(13f), hintPaint)
         }
     }

@@ -307,6 +307,16 @@ class Prefs(context: Context) {
         get() = sp.getInt("pending_whatsnew_code", 0)
         set(v) = sp.edit().putInt("pending_whatsnew_code", v).apply()
 
+    /** Key label size, percent (70-140). */
+    var keyTextScale: Int
+        get() = sp.getInt("key_text_scale", 100)
+        set(v) = sp.edit().putInt("key_text_scale", v).apply()
+
+    /** Key shape: theme | square | round | circle. */
+    var keyShape: String
+        get() = sp.getString("key_shape", "theme") ?: "theme"
+        set(v) = sp.edit().putString("key_shape", v).apply()
+
     /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
     var shortcuts: List<Pair<String, String>>
         get() = (sp.getString("shortcuts", "") ?: "")

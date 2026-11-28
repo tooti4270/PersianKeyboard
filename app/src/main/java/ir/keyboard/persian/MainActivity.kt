@@ -234,6 +234,8 @@ class MainActivity : Activity() {
         root.addView(section("ظاهر"))
         root.addView(card().apply {
             addView(seekRow("ارتفاع کیبورد", 80, 120, prefs.heightPercent, "%") { prefs.heightPercent = it })
+            addView(divider())
+            addView(seekRow("اندازهٔ حروف کلیدها", 70, 140, prefs.keyTextScale, "%") { prefs.keyTextScale = it })
         })
 
         root.addView(section("صدا و لرزش"))
@@ -447,6 +449,40 @@ class MainActivity : Activity() {
                 setTextColor(colSub)
                 setPadding(0, dp(8), 0, 0)
             })
+        })
+
+        root.addView(section("شکل کلیدها"))
+        root.addView(card().apply {
+            val shapes = listOf(
+                "theme" to ("شکل خود تم" to 9f),
+                "square" to ("مربعی" to 2f),
+                "round" to ("گرد" to 18f),
+                "circle" to ("دایره‌ای" to 25f),
+            )
+            shapes.forEachIndexed { i, (id, nameRadius) ->
+                if (i > 0) addView(divider())
+                addView(row().apply {
+                    isClickable = true
+                    setOnClickListener {
+                        prefs.keyShape = id
+                        showCustomize()
+                    }
+                    addView(View(this@MainActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                            setMargins(0, dp(2), dp(10), dp(2))
+                        }
+                        background = GradientDrawable().apply {
+                            setColor(colAccent)
+                            cornerRadius = dp(nameRadius.second).toFloat()
+                        }
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = (if (prefs.keyShape == id) "✓ " else "") + nameRadius.first
+                        textSize = 15f
+                        setTextColor(if (prefs.keyShape == id) colAccent else colText)
+                    })
+                })
+            }
         })
 
         root.addView(section("بازنشانی"))
