@@ -193,11 +193,37 @@ class StripView(context: Context, private val theme: KbTheme) : View(context) {
     }
 }
 
-/** One row of the dashboard panel: a section header or a tappable entry. */
-sealed class DashEntry {
-    data class Header(val text: String) : DashEntry()
-    data class Entry(val label: String, val value: String, val id: Int) : DashEntry()
+/** Action ids reported by the dashboard panel. */
+object DashIds {
+    const val CLIP = 1
+    const val EMOJI = 2
+    const val EDIT = 3
+    const val CALC = 4
+    const val INCOGNITO = 6
+    const val ONEHAND = 7
+    const val FLOAT = 8
+    const val SETTINGS = 10
+    const val VOICE = 11
+    const val HEIGHT_PLUS = 12
+    const val HEIGHT_MINUS = 13
+    const val VIBRATION = 14
+    const val SOUND = 15
+    const val DOUBLE_TAP = 16
 }
+
+data class DashTile(val icon: String, val label: String, val id: Int)
+data class DashPill(val label: String, val on: Boolean, val id: Int)
+
+/** Everything the dashboard needs, rebuilt by the service whenever it changes. */
+data class DashModel(
+    val tools: List<DashTile>,
+    val themeIds: List<String>,
+    val currentTheme: String,
+    val currentThemeName: String,
+    val heightPercent: Int,
+    val pills1: List<DashPill>,
+    val pills2: List<DashPill>,
+)
 
 private sealed class ClipRow {
     data class Label(val text: String) : ClipRow()
@@ -230,10 +256,15 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     var incognitoNote: Boolean = false
     var onSearch: (() -> Unit)? = null
 
-    var dashEntries: List<DashEntry> = emptyList()
+    var dashModel: DashModel? = null
     var onDashEntry: ((Int) -> Unit)? = null
+    var onDashTheme: ((String) -> Unit)? = null
+    var onDashPageChanged: ((Int) -> Unit)? = null
     private var dashPage = 0
-    private val dashRowsPerPage = 7
+
+    fun restoreDashPage(page: Int) {
+        dashPage = page.coerceIn(0, 1)
+    }
 
     /** Labels for the text-editing panel buttons; taps report the index. */
     var editButtons: List<String> = emptyList()
@@ -252,6 +283,39 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             invalidate()
         }
     }
+
+    // emoji scrolling state
+    private var emojiScrollY = 0f
+    private var scrollMoved = false
+    private var downTouchY = 0f
+    private var lastTouchY = 0f
+    private var velocityTracker: android.view.VelocityTracker? = null
+    private var flingVel = 0f
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            emojiScrollY = (emojiScrollY + flingVel * 0.016f).coerceIn(0f, maxEmojiScroll())
+            flingVel *= 0.94f
+            invalidate()
+            if (kotlin.math.abs(flingVel) > 40f &&
+                emojiScrollY > 0f && emojiScrollY < maxEmojiScroll()
+            ) {
+                handler.postDelayed(this, 16)
+            }
+        }
+    }
+
+    private fun stopFling() {
+        handler.removeCallbacks(flingRunnable)
+        flingVel = 0f
+    }
+
+    private fun emojiContentH(): Float {
+        val count = if (isKaomojiTab) EmojiData.KAOMOJI.size else currentEmojis().size
+        val cols = if (isKaomojiTab) 2 else 8
+        return ((count + cols - 1) / cols) * cellH
+    }
+
+    private fun maxEmojiScroll(): Float = maxOf(0f, emojiContentH() - cellH * 5)
 
     private var tab = 0 // 0 = recents, 1.. = EmojiData.CATEGORIES
     private var page = 0
@@ -288,7 +352,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         clipPage = 0
         actionItem = null
         toneBase = null
-        dashPage = 0
+        emojiScrollY = 0f
+        stopFling()
         requestLayout()
         invalidate()
     }
@@ -303,11 +368,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = when (mode) {
-            PanelMode.EMOJI -> headerH + cellH * 5 + pagerH + bottomBarH
+            PanelMode.EMOJI -> headerH + cellH * 5 + bottomBarH
             PanelMode.CLIPBOARD -> headerH + clipRowH * clipRowsPerPage + pagerH + bottomBarH
             PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
             PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
-            PanelMode.DASHBOARD -> headerH + clipRowH * dashRowsPerPage + pagerH + bottomBarH
+            PanelMode.DASHBOARD -> headerH + dp(288f) + pagerH + bottomBarH
         }
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
     }
@@ -413,38 +478,64 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         } else {
             drawTabs(canvas)
         }
-        if (isKaomojiTab) {
-            drawKaomojiGrid(canvas)
-            drawPager(canvas, headerH + cellH * 5, page, pageCount())
-            return
-        }
+        val top = headerH
+        val viewH = cellH * 5
         val emojis = currentEmojis()
-        if (emojis.isEmpty()) {
+        if (!isKaomojiTab && emojis.isEmpty()) {
             paint.textAlign = Paint.Align.CENTER
             paint.color = theme.hint
             paint.textSize = dp(15f)
-            canvas.drawText("هنوز ایموجی‌ای استفاده نکردی", width / 2f, headerH + cellH * 2.5f, paint)
+            canvas.drawText("هنوز ایموجی‌ای استفاده نکردی", width / 2f, top + viewH / 2f, paint)
             paint.textAlign = Paint.Align.LEFT
+            return
+        }
+        canvas.save()
+        canvas.clipRect(0f, top, width.toFloat(), top + viewH)
+        canvas.translate(0f, top - emojiScrollY)
+        if (isKaomojiTab) {
+            val cols = 2
+            val cellW = width / cols.toFloat()
+            paint.textAlign = Paint.Align.CENTER
+            paint.color = theme.text
+            paint.textSize = dp(17f)
+            for (idx in EmojiData.KAOMOJI.indices) {
+                val r = idx / cols
+                val c = idx % cols
+                val cx = cellW * c + cellW / 2f
+                val cy = r * cellH + cellH / 2f
+                val baseline = cy - (paint.descent() + paint.ascent()) / 2f
+                canvas.drawText(EmojiData.KAOMOJI[idx], cx, baseline, paint)
+            }
         } else {
             val cols = 8
             val cellW = width / cols.toFloat()
             paint.textAlign = Paint.Align.CENTER
+            paint.color = theme.text
             paint.textSize = dp(29f)
-            val start = page * 40
-            for (i in 0 until 40) {
-                val idx = start + i
-                if (idx >= emojis.size) break
-                val r = i / cols
-                val c = i % cols
+            for (idx in emojis.indices) {
+                val r = idx / cols
+                val c = idx % cols
                 val cx = cellW * c + cellW / 2f
-                val cy = headerH + cellH * r + cellH / 2f
+                val cy = r * cellH + cellH / 2f
                 val baseline = cy - (paint.descent() + paint.ascent()) / 2f
                 canvas.drawText(emojis[idx], cx, baseline, paint)
             }
-            paint.textAlign = Paint.Align.LEFT
         }
-        val pagerTop = headerH + cellH * 5
-        drawPager(canvas, pagerTop, page, pageCount())
+        paint.textAlign = Paint.Align.LEFT
+        canvas.restore()
+        // scrollbar
+        val content = emojiContentH()
+        if (content > viewH) {
+            val trackTop = top + dp(4f)
+            val trackH = viewH - dp(8f)
+            val thumbH = maxOf(dp(24f), trackH * viewH / content)
+            val thumbY = trackTop + (trackH - thumbH) * (emojiScrollY / maxEmojiScroll())
+            paint.color = theme.hint
+            paint.alpha = 110
+            rect.set(width - dp(5f), thumbY, width - dp(2f), thumbY + thumbH)
+            canvas.drawRoundRect(rect, dp(2f), dp(2f), paint)
+            paint.alpha = 255
+        }
     }
 
     private fun drawTabs(canvas: Canvas) {
@@ -596,40 +687,156 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     // ------------------------------------------------------------- dashboard
 
-    private fun dashPageCount(): Int = maxOf(1, (dashEntries.size + dashRowsPerPage - 1) / dashRowsPerPage)
+    private fun dashPageCount(): Int = 2
+
+    private sealed class DashBlock {
+        data class Label(val text: String) : DashBlock()
+        data class Tiles(val items: List<DashTile>) : DashBlock()
+        object Swatches : DashBlock()
+        object Stepper : DashBlock()
+        data class Pills(val items: List<DashPill>) : DashBlock()
+        data class Button(val label: String, val id: Int) : DashBlock()
+    }
+
+    private fun dashBlocks(): List<DashBlock> {
+        val m = dashModel ?: return emptyList()
+        return if (dashPage == 0) {
+            listOf(
+                DashBlock.Label("ابزارها"),
+                DashBlock.Tiles(m.tools),
+                DashBlock.Label("تم: ${m.currentThemeName}"),
+                DashBlock.Swatches,
+                DashBlock.Stepper,
+            )
+        } else {
+            listOf(
+                DashBlock.Label("سفارشی‌سازی"),
+                DashBlock.Pills(m.pills1),
+                DashBlock.Pills(m.pills2),
+                DashBlock.Label("تنظیمات"),
+                DashBlock.Button("⚙  تنظیمات کامل", DashIds.SETTINGS),
+                DashBlock.Button("🔤  میانبرهای متنی", DashIds.SETTINGS),
+            )
+        }
+    }
+
+    private fun dashBlockH(b: DashBlock): Float = when (b) {
+        is DashBlock.Label -> dp(30f)
+        is DashBlock.Tiles -> dp(68f)
+        DashBlock.Swatches -> dp(104f)
+        DashBlock.Stepper -> dp(52f)
+        is DashBlock.Pills -> dp(52f)
+        is DashBlock.Button -> dp(56f)
+    }
 
     private fun drawDashboard(canvas: Canvas) {
         drawHeaderBackTitle(canvas, "داشبورد")
-        val start = dashPage * dashRowsPerPage
-        for (i in 0 until dashRowsPerPage) {
-            val entry = dashEntries.getOrNull(start + i) ?: break
-            val top = headerH + clipRowH * i
-            when (entry) {
-                is DashEntry.Header -> {
+        val m = dashModel ?: return
+        var y = headerH
+        for (block in dashBlocks()) {
+            val h = dashBlockH(block)
+            when (block) {
+                is DashBlock.Label -> {
                     paint.textAlign = Paint.Align.RIGHT
                     paint.color = theme.primary
-                    paint.textSize = dp(13f)
-                    canvas.drawText(entry.text, width - dp(16f), top + clipRowH / 2f + dp(4f), paint)
+                    paint.textSize = dp(13.5f)
+                    canvas.drawText(block.text, width - dp(16f), y + h / 2f + dp(5f), paint)
                     paint.textAlign = Paint.Align.LEFT
                 }
-                is DashEntry.Entry -> {
-                    paint.color = theme.key
-                    rect.set(dp(8f), top + dp(4f), width - dp(8f), top + clipRowH - dp(4f))
-                    canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-                    paint.color = theme.text
-                    paint.textSize = dp(15f)
-                    paint.textAlign = Paint.Align.RIGHT
-                    canvas.drawText(entry.label, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
-                    if (entry.value.isNotEmpty()) {
+                is DashBlock.Tiles -> {
+                    val n = block.items.size.coerceAtLeast(1)
+                    val tw = width / n.toFloat()
+                    paint.textAlign = Paint.Align.CENTER
+                    block.items.forEachIndexed { i, tile ->
+                        paint.color = theme.key
+                        rect.set(tw * i + dp(5f), y + dp(4f), tw * (i + 1) - dp(5f), y + h - dp(4f))
+                        canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+                        paint.color = theme.text
+                        paint.textSize = dp(22f)
+                        canvas.drawText(tile.icon, tw * i + tw / 2f, y + dp(34f), paint)
+                        paint.textSize = dp(10.5f)
                         paint.color = theme.hint
-                        paint.textAlign = Paint.Align.LEFT
-                        canvas.drawText(entry.value, dp(18f), top + clipRowH / 2f + dp(5f), paint)
+                        canvas.drawText(tile.label, tw * i + tw / 2f, y + h - dp(9f), paint)
                     }
                     paint.textAlign = Paint.Align.LEFT
                 }
+                DashBlock.Swatches -> {
+                    val cols = 7
+                    val cellW = width / cols.toFloat()
+                    val rowH = h / 3f
+                    m.themeIds.forEachIndexed { i, id ->
+                        val r = i / cols
+                        val c = i % cols
+                        val cx = cellW * c + cellW / 2f
+                        val cy = y + rowH * r + rowH / 2f
+                        val rad = dp(12f)
+                        if (id == "system") {
+                            paint.color = KbTheme.LIGHT.background
+                            canvas.drawCircle(cx, cy, rad, paint)
+                            paint.color = KbTheme.DARK.background
+                            canvas.drawArc(cx - rad, cy - rad, cx + rad, cy + rad, -90f, 180f, true, paint)
+                        } else {
+                            val t = Themes.byId(id) ?: return@forEachIndexed
+                            paint.color = t.background
+                            canvas.drawCircle(cx, cy, rad, paint)
+                            paint.color = t.primary
+                            paint.style = Paint.Style.STROKE
+                            paint.strokeWidth = dp(3f)
+                            canvas.drawCircle(cx, cy, rad - dp(1.5f), paint)
+                            paint.style = Paint.Style.FILL
+                        }
+                        if (id == m.currentTheme) {
+                            paint.color = theme.text
+                            paint.style = Paint.Style.STROKE
+                            paint.strokeWidth = dp(2f)
+                            canvas.drawCircle(cx, cy, rad + dp(3f), paint)
+                            paint.style = Paint.Style.FILL
+                        }
+                    }
+                }
+                DashBlock.Stepper -> {
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.color = theme.key
+                    rect.set(width - dp(64f), y + dp(6f), width - dp(8f), y + h - dp(6f))
+                    canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+                    rect.set(dp(8f), y + dp(6f), dp(64f), y + h - dp(6f))
+                    canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+                    paint.color = theme.text
+                    paint.textSize = dp(22f)
+                    canvas.drawText("＋", width - dp(36f), y + h / 2f + dp(8f), paint)
+                    canvas.drawText("−", dp(36f), y + h / 2f + dp(8f), paint)
+                    paint.textSize = dp(14.5f)
+                    canvas.drawText("ارتفاع صفحه‌کلید: ${m.heightPercent}٪", width / 2f, y + h / 2f + dp(5f), paint)
+                    paint.textAlign = Paint.Align.LEFT
+                }
+                is DashBlock.Pills -> {
+                    val n = block.items.size.coerceAtLeast(1)
+                    val pw = width / n.toFloat()
+                    paint.textAlign = Paint.Align.CENTER
+                    block.items.forEachIndexed { i, pill ->
+                        paint.color = if (pill.on) theme.primary else theme.key
+                        rect.set(pw * i + dp(5f), y + dp(6f), pw * (i + 1) - dp(5f), y + h - dp(6f))
+                        canvas.drawRoundRect(rect, dp(20f), dp(20f), paint)
+                        paint.color = if (pill.on) 0xFFFFFFFF.toInt() else theme.text
+                        paint.textSize = dp(13f)
+                        canvas.drawText(pill.label, pw * i + pw / 2f, y + h / 2f + dp(5f), paint)
+                    }
+                    paint.textAlign = Paint.Align.LEFT
+                }
+                is DashBlock.Button -> {
+                    paint.color = theme.key
+                    rect.set(dp(8f), y + dp(5f), width - dp(8f), y + h - dp(5f))
+                    canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+                    paint.color = theme.text
+                    paint.textSize = dp(15f)
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(block.label, width / 2f, y + h / 2f + dp(5f), paint)
+                    paint.textAlign = Paint.Align.LEFT
+                }
             }
+            y += h
         }
-        drawPager(canvas, headerH + clipRowH * dashRowsPerPage, dashPage, dashPageCount())
+        drawPager(canvas, headerH + dp(288f), dashPage, dashPageCount())
     }
 
     // ------------------------------------------------------------- edit & calc panels
@@ -773,13 +980,12 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private fun emojiCellAt(x: Float, y: Float): String? {
         if (y < headerH || isKaomojiTab) return null
-        val pagerTop = headerH + cellH * 5
-        if (y >= pagerTop) return null
+        if (y >= headerH + cellH * 5) return null
         val cols = 8
         val cellW = width / cols.toFloat()
         val c = (x / cellW).toInt().coerceIn(0, cols - 1)
-        val r = ((y - headerH) / cellH).toInt().coerceIn(0, 4)
-        val idx = page * 40 + r * cols + c
+        val r = ((y - headerH + emojiScrollY) / cellH).toInt()
+        val idx = r * cols + c
         return currentEmojis().getOrNull(idx)
     }
 
@@ -795,6 +1001,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                stopFling()
+                scrollMoved = false
+                downTouchY = e.y
+                lastTouchY = e.y
+                velocityTracker?.recycle()
+                velocityTracker = android.view.VelocityTracker.obtain()
+                velocityTracker?.addMovement(e)
                 if (mode == PanelMode.CLIPBOARD && actionItem == null) {
                     pendingItem = clipItemAt(e.x, e.y)
                     if (pendingItem != null) handler.postDelayed(longPress, 300)
@@ -806,6 +1019,22 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(e)
+                if (mode == PanelMode.EMOJI && toneBase == null) {
+                    if (!scrollMoved &&
+                        kotlin.math.abs(e.y - downTouchY) > dp(10f) &&
+                        downTouchY >= headerH && downTouchY < headerH + cellH * 5
+                    ) {
+                        scrollMoved = true
+                        handler.removeCallbacks(toneRunnable)
+                        downCellEmoji = null
+                    }
+                    if (scrollMoved) {
+                        emojiScrollY = (emojiScrollY - (e.y - lastTouchY)).coerceIn(0f, maxEmojiScroll())
+                        invalidate()
+                    }
+                }
+                lastTouchY = e.y
                 if (pendingItem != null) {
                     val item = clipItemAt(e.x, e.y)
                     if (item != pendingItem) {
@@ -818,11 +1047,30 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
                 pendingItem = null
+                scrollMoved = false
+                velocityTracker?.recycle()
+                velocityTracker = null
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longPress)
                 handler.removeCallbacks(toneRunnable)
+                if (scrollMoved) {
+                    scrollMoved = false
+                    velocityTracker?.addMovement(e)
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val vy = velocityTracker?.yVelocity ?: 0f
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    if (kotlin.math.abs(vy) > 350f) {
+                        flingVel = (-vy).coerceIn(-4000f, 4000f)
+                        handler.post(flingRunnable)
+                    }
+                    performClick()
+                    return true
+                }
+                velocityTracker?.recycle()
+                velocityTracker = null
                 if (mode == PanelMode.EMOJI && toneBase != null) {
                     val base = toneBase
                     toneBase = null
@@ -860,12 +1108,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     }
 
     private fun handleEmojiGridTap(x: Float, y: Float) {
+        if (y < headerH || y >= headerH + cellH * 5) return
+        val r = ((y - headerH + emojiScrollY) / cellH).toInt()
         if (isKaomojiTab) {
             val cols = 2
             val cellW = width / cols.toFloat()
             val c = (x / cellW).toInt().coerceIn(0, cols - 1)
-            val r = ((y - headerH) / cellH).toInt().coerceIn(0, 4)
-            val idx = page * 10 + r * cols + c
+            val idx = r * cols + c
             EmojiData.KAOMOJI.getOrNull(idx)?.let { onEmoji?.invoke(it) }
             return
         }
@@ -874,9 +1123,46 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val cols = 8
         val cellW = width / cols.toFloat()
         val c = (x / cellW).toInt().coerceIn(0, cols - 1)
-        val r = ((y - headerH) / cellH).toInt().coerceIn(0, 4)
-        val idx = page * 40 + r * cols + c
+        val idx = r * cols + c
         emojis.getOrNull(idx)?.let { onEmoji?.invoke(it) }
+    }
+
+    private fun handleDashTap(x: Float, y: Float) {
+        val m = dashModel ?: return
+        var top = headerH
+        for (block in dashBlocks()) {
+            val h = dashBlockH(block)
+            if (y >= top && y < top + h) {
+                when (block) {
+                    is DashBlock.Tiles -> {
+                        val n = block.items.size.coerceAtLeast(1)
+                        val i = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
+                        block.items.getOrNull(i)?.let { onDashEntry?.invoke(it.id) }
+                    }
+                    DashBlock.Swatches -> {
+                        val cols = 7
+                        val cellW = width / cols.toFloat()
+                        val rowH = h / 3f
+                        val c = (x / cellW).toInt().coerceIn(0, cols - 1)
+                        val r = ((y - top) / rowH).toInt().coerceIn(0, 2)
+                        m.themeIds.getOrNull(r * cols + c)?.let { onDashTheme?.invoke(it) }
+                    }
+                    DashBlock.Stepper -> {
+                        if (x > width - dp(72f)) onDashEntry?.invoke(DashIds.HEIGHT_PLUS)
+                        else if (x < dp(72f)) onDashEntry?.invoke(DashIds.HEIGHT_MINUS)
+                    }
+                    is DashBlock.Pills -> {
+                        val n = block.items.size.coerceAtLeast(1)
+                        val i = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
+                        block.items.getOrNull(i)?.let { onDashEntry?.invoke(it.id) }
+                    }
+                    is DashBlock.Button -> onDashEntry?.invoke(block.id)
+                    is DashBlock.Label -> Unit
+                }
+                return
+            }
+            top += h
+        }
     }
 
     private fun handleTap(x: Float, y: Float) {
@@ -911,6 +1197,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 if (t != tab) {
                     tab = t
                     page = 0
+                    emojiScrollY = 0f
+                    stopFling()
                     invalidate()
                 }
             } else if (mode == PanelMode.CLIPBOARD && x > width - dp(170f)) {
@@ -919,19 +1207,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             return
         }
         when (mode) {
-            PanelMode.EMOJI -> {
-                val pagerTop = headerH + cellH * 5
-                when {
-                    y >= pagerTop -> {
-                        if (x < width / 3f) {
-                            if (page > 0) { page--; invalidate() }
-                        } else if (x > width * 2f / 3f) {
-                            if (page < pageCount() - 1) { page++; invalidate() }
-                        }
-                    }
-                    else -> handleEmojiGridTap(x, y)
-                }
-            }
+            PanelMode.EMOJI -> handleEmojiGridTap(x, y)
             PanelMode.CLIPBOARD -> {
                 val pagerTop = headerH + clipRowH * clipRowsPerPage
                 if (y >= pagerTop) {
@@ -953,19 +1229,15 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 if (idx in editButtons.indices) onEditAction?.invoke(idx)
             }
             PanelMode.DASHBOARD -> {
-                val pagerTop = headerH + clipRowH * dashRowsPerPage
+                val pagerTop = headerH + dp(288f)
                 if (y >= pagerTop) {
                     if (x < width / 3f) {
-                        if (dashPage > 0) { dashPage--; invalidate() }
+                        if (dashPage > 0) { dashPage--; onDashPageChanged?.invoke(dashPage); invalidate() }
                     } else if (x > width * 2f / 3f) {
-                        if (dashPage < dashPageCount() - 1) { dashPage++; invalidate() }
+                        if (dashPage < dashPageCount() - 1) { dashPage++; onDashPageChanged?.invoke(dashPage); invalidate() }
                     }
                 } else {
-                    val i = ((y - headerH) / clipRowH).toInt()
-                    if (i in 0 until dashRowsPerPage) {
-                        val entry = dashEntries.getOrNull(dashPage * dashRowsPerPage + i)
-                        if (entry is DashEntry.Entry) onDashEntry?.invoke(entry.id)
-                    }
+                    handleDashTap(x, y)
                 }
             }
             PanelMode.CALC -> {

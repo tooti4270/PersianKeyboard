@@ -29,6 +29,18 @@ object Words {
         "هر", "همه", "هیچکس", "کسی", "چیزی", "جایی", "طوری", "رنگی", "اندازه", "شکل",
         "صدا", "نور", "هوا", "باران", "برف", "خورشید", "ماه", "ستاره", "آسمان", "زمین",
         "دریا", "کوه", "جنگل", "گل", "درخت", "حیوان", "سگ", "گربه", "پرنده", "ماهی",
+        "سلامت", "مریض", "دکتر", "بیمارستان", "دارو", "درد", "تب", "سرفه", "خواب", "بیدار",
+        "صبحانه", "ناهار", "شام", "میوه", "سبزی", "گوشت", "مرغ", "برنج", "روغن", "شکر",
+        "نمک", "شیر", "پنیر", "تخم", "خرید", "فروش", "مغازه", "فروشگاه", "بازار", "قیمت",
+        "تخفیف", "حساب", "بانک", "کارت", "نقد", "چک", "وام", "بدهی", "درآمد", "هزینه",
+        "اداره", "شرکت", "مدیر", "کارمند", "جلسه", "گزارش", "پروژه", "برنامه", "هدف", "موفقیت",
+        "تلاش", "تجربه", "مهارت", "آموزش", "یادگیری", "امتحان", "نمره", "کلاس", "استاد", "دانشجو",
+        "سفر", "هتل", "بلیط", "هواپیما", "قطار", "اتوبوس", "تاکسی", "مترو", "خیابان", "میدان",
+        "پل", "پارک", "سینما", "تئاتر", "ورزش", "فوتبال", "شنا", "دویدن", "کتابخانه", "موزه",
+        "تابستان", "پاییز", "زمستان", "بهار", "گرما", "سرما", "باد", "ابر", "طوفان", "رنگ",
+        "قرمز", "آبی", "سبز", "زرد", "سفید", "سیاه", "بنفش", "نارنجی", "صورتی", "قهوه‌ای",
+        "زیبا", "زشت", "تمیز", "کثیف", "روشن", "تاریک", "بلند", "کوتاه", "سنگین", "سبک",
+        "قوی", "ضعیف", "جوان", "پیر", "شجاع", "باهوش", "مهربان", "صبور", "دقیق", "مراقبت",
     )
 
     val EN: List<String> = listOf(
@@ -54,5 +66,16 @@ object Words {
         "yesterday", "week", "month", "money", "phone", "computer", "book", "school", "friend", "family",
         "water", "food", "music", "movie", "game", "car", "city", "country", "language", "question",
         "answer", "problem", "idea", "story", "news", "photo", "video", "message", "call", "text",
+        "hello", "goodbye", "sorry", "welcome", "congratulations", "birthday", "holiday", "weekend", "evening", "afternoon",
+        "breakfast", "lunch", "dinner", "coffee", "tea", "milk", "bread", "cheese", "egg", "rice",
+        "chicken", "meat", "fish", "fruit", "vegetable", "salad", "soup", "cake", "sugar", "salt",
+        "doctor", "hospital", "health", "pain", "medicine", "sick", "tired", "hungry", "thirsty", "sleep",
+        "buy", "sell", "price", "cheap", "expensive", "shop", "store", "market", "bank", "card",
+        "ticket", "hotel", "travel", "train", "bus", "taxi", "airport", "street", "park", "museum",
+        "summer", "winter", "spring", "autumn", "rain", "snow", "wind", "cloud", "sun", "sea",
+        "red", "blue", "green", "yellow", "white", "black", "beautiful", "clean", "dirty", "bright",
+        "strong", "weak", "young", "happy", "sad", "angry", "busy", "free", "ready", "sure",
+        "always", "never", "sometimes", "often", "usually", "really", "maybe", "almost", "together", "alone",
+        "because", "without", "before", "between", "under", "about", "another", "something", "nothing", "everything",
     )
 }

@@ -135,6 +135,7 @@ class MainActivity : Activity() {
         root.addView(card().apply {
             addView(switchRow("تایپ با کشیدن انگشت (گلاید)", "انگشت را روی حروف بکش تا کلمه ساخته شود", prefs.glideTyping) { prefs.glideTyping = it })
             addView(switchRow("دوضربه برای حرف دوم", "دوبار زدن روی یک حرف، جفتش را تایپ می‌کند (ص ص ← ض)", prefs.doubleTapAlt) { prefs.doubleTapAlt = it })
+            addView(switchRow("تصحیح خودکار", "موقع فاصله‌زدن، کلمهٔ اشتباه با نزدیک‌ترین کلمهٔ درست جایگزین می‌شود", prefs.autoCorrect) { prefs.autoCorrect = it })
             addView(divider())
             addView(switchRow("پاک‌کردن با کشیدن", "از دکمه حذف به چپ بکش تا متن بیشتری پاک شود", prefs.dragDelete) { prefs.dragDelete = it })
             addView(divider())

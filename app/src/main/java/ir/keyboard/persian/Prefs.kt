@@ -136,6 +136,11 @@ class Prefs(context: Context) {
         get() = bool("f_glide")
         set(v) = boolSet("f_glide", v)
 
+    /** تصحیح خودکار کلمه هنگام فاصله‌زدن */
+    var autoCorrect: Boolean
+        get() = bool("f_autocorrect")
+        set(v) = boolSet("f_autocorrect", v)
+
     /** دوضربه روی یک حرف، جفتش را تایپ می‌کند (ص ص ← ض) — پیش‌فرض روشن */
     var doubleTapAlt: Boolean
         get() = bool("double_tap_alt", true)

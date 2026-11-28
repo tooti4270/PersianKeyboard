@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 
@@ -158,6 +159,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             showKeyboard()
         }
         pv.onDashEntry = { id -> onDashAction(id) }
+        pv.onDashTheme = { id -> onDashTheme(id) }
+        pv.onDashPageChanged = { page -> dashPageState = page }
         panelView = pv
     }
 
@@ -263,78 +266,174 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             buildDashboard(pv)
         }
         pv.showMode(mode)
+        if (mode == PanelMode.DASHBOARD) pv.restoreDashPage(dashPageState)
         panelShown = true
         setInputView(pv)
     }
 
-    private fun onOff(v: Boolean) = if (v) "روشن" else "خاموش"
+    private var dashPageState = 0
 
     private fun buildDashboard(pv: PanelView) {
-        val e = mutableListOf<DashEntry>()
-        e += DashEntry.Header("ابزارها")
-        e += DashEntry.Entry("کلیپ‌بورد", "", DASH_CLIP)
-        e += DashEntry.Entry("ایموجی", "", DASH_EMOJI)
-        if (prefs.editPanel) e += DashEntry.Entry("ویرایش متن", "", DASH_EDIT)
-        if (prefs.calculator) e += DashEntry.Entry("ماشین‌حساب", "", DASH_CALC)
-        e += DashEntry.Header("سفارشی‌سازی")
-        val themeName = if (prefs.theme == "system") "مطابق سیستم" else Themes.nameOf(prefs.theme)
-        e += DashEntry.Entry("تم", themeName, DASH_THEME)
-        e += DashEntry.Entry("حالت ناشناس", onOff(prefs.incognito), DASH_INCOGNITO)
-        e += DashEntry.Entry("حالت یک‌دستی", onOff(prefs.oneHanded), DASH_ONEHAND)
-        e += DashEntry.Entry("کیبورد شناور", onOff(prefs.floating), DASH_FLOAT)
-        e += DashEntry.Entry("ارتفاع کیبورد", "${prefs.heightPercent}٪", DASH_HEIGHT)
-        e += DashEntry.Header("تنظیمات")
-        e += DashEntry.Entry("تنظیمات کامل", "", DASH_SETTINGS)
-        pv.dashEntries = e
+        val tools = mutableListOf(
+            DashTile("📋", "کلیپ‌بورد", DashIds.CLIP),
+            DashTile("😊", "ایموجی", DashIds.EMOJI),
+        )
+        if (prefs.editPanel) tools += DashTile("✎", "ویرایش", DashIds.EDIT)
+        if (prefs.calculator) tools += DashTile("🧮", "ماشین‌حساب", DashIds.CALC)
+        if (prefs.voiceInput) tools += DashTile("🎤", "صوتی", DashIds.VOICE)
+        pv.dashModel = DashModel(
+            tools = tools,
+            themeIds = listOf("system") + Themes.ALL.map { it.id },
+            currentTheme = prefs.theme,
+            currentThemeName = if (prefs.theme == "system") "مطابق سیستم" else Themes.nameOf(prefs.theme),
+            heightPercent = prefs.heightPercent,
+            pills1 = listOf(
+                DashPill("ناشناس", prefs.incognito, DashIds.INCOGNITO),
+                DashPill("یک‌دستی", prefs.oneHanded, DashIds.ONEHAND),
+                DashPill("شناور", prefs.floating, DashIds.FLOAT),
+            ),
+            pills2 = listOf(
+                DashPill("لرزش", prefs.keyVibration, DashIds.VIBRATION),
+                DashPill("صدای کلید", prefs.keySound, DashIds.SOUND),
+                DashPill("دوضربه", prefs.doubleTapAlt, DashIds.DOUBLE_TAP),
+            ),
+        )
     }
 
     private fun onDashAction(id: Int) {
         val pv = panelView ?: return
         when (id) {
-            DASH_CLIP -> showPanel(PanelMode.CLIPBOARD)
-            DASH_EMOJI -> showPanel(PanelMode.EMOJI)
-            DASH_EDIT -> showPanel(PanelMode.EDIT)
-            DASH_CALC -> showPanel(PanelMode.CALC)
-            DASH_THEME -> {
-                val ids = listOf("system") + Themes.ALL.map { it.id }
-                val next = ids[(ids.indexOf(prefs.theme) + 1) % ids.size]
-                prefs.theme = next
-                refresh()
-                showPanel(PanelMode.DASHBOARD)
-            }
-            DASH_INCOGNITO -> {
+            DashIds.CLIP -> showPanel(PanelMode.CLIPBOARD)
+            DashIds.EMOJI -> showPanel(PanelMode.EMOJI)
+            DashIds.EDIT -> showPanel(PanelMode.EDIT)
+            DashIds.CALC -> showPanel(PanelMode.CALC)
+            DashIds.VOICE -> startVoiceInput()
+            DashIds.INCOGNITO -> {
                 prefs.incognito = !prefs.incognito
                 buildDashboard(pv)
                 pv.invalidate()
             }
-            DASH_ONEHAND -> {
+            DashIds.ONEHAND -> {
                 prefs.oneHanded = !prefs.oneHanded
                 if (prefs.oneHanded) prefs.floating = false
                 applyLayoutMode()
                 buildDashboard(pv)
                 pv.invalidate()
             }
-            DASH_FLOAT -> {
+            DashIds.FLOAT -> {
                 prefs.floating = !prefs.floating
                 if (prefs.floating) prefs.oneHanded = false
                 applyLayoutMode()
                 buildDashboard(pv)
                 pv.invalidate()
             }
-            DASH_HEIGHT -> {
-                val steps = listOf(90, 100, 110, 120)
-                val idx = steps.indexOf(prefs.heightPercent)
-                prefs.heightPercent = steps[(idx + 1) % steps.size]
+            DashIds.HEIGHT_PLUS -> {
+                prefs.heightPercent = (prefs.heightPercent + 5).coerceAtMost(120)
                 keyboardView?.requestLayout()
                 buildDashboard(pv)
                 pv.invalidate()
             }
-            DASH_SETTINGS -> {
+            DashIds.HEIGHT_MINUS -> {
+                prefs.heightPercent = (prefs.heightPercent - 5).coerceAtLeast(80)
+                keyboardView?.requestLayout()
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DashIds.VIBRATION -> {
+                prefs.keyVibration = !prefs.keyVibration
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DashIds.SOUND -> {
+                prefs.keySound = !prefs.keySound
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DashIds.DOUBLE_TAP -> {
+                prefs.doubleTapAlt = !prefs.doubleTapAlt
+                buildDashboard(pv)
+                pv.invalidate()
+            }
+            DashIds.SETTINGS -> {
                 val intent = Intent(this, MainActivity::class.java)
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
             }
         }
+    }
+
+    private fun onDashTheme(id: String) {
+        prefs.theme = id
+        refresh()
+        showPanel(PanelMode.DASHBOARD)
+    }
+
+    /**
+     * Conservative autocorrect: only replaces a word when it is missing from the
+     * dictionary and a same-first-letter dictionary word is within a tiny edit
+     * distance (fat-finger typos). Words with ZWNJ, digits or all-caps are left alone.
+     */
+    private fun tryAutoCorrect(ic: InputConnection) {
+        try {
+            val word = currentWord()
+            if (word.length < 3) return
+            if (word.contains('\u200C') || word.any { it.isDigit() }) return
+            if (lang == Lang.FA) {
+                val normalized = word.replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
+                if (normalized != word) {
+                    ic.deleteSurroundingText(word.length, 0)
+                    ic.commitText(normalized, 1)
+                    return
+                }
+            }
+            if (lang == Lang.EN && word.length > 1 && word.all { it.isUpperCase() }) return
+            val dict = if (lang == Lang.FA) Words.FA else Words.EN
+            val probe = if (lang == Lang.EN) word.lowercase() else word
+            if (dict.contains(probe)) return
+            val maxDist = if (probe.length >= 7) 2 else 1
+            var best: String? = null
+            var bestDist = maxDist + 1
+            for (cand in dict) {
+                if (cand.firstOrNull() != probe.firstOrNull()) continue
+                if (kotlin.math.abs(cand.length - probe.length) > maxDist) continue
+                val d = damerauLevenshtein(probe, cand)
+                if (d in 1..maxDist && d < bestDist) {
+                    best = cand
+                    bestDist = d
+                    if (d == 1) break
+                }
+            }
+            val fix = best ?: return
+            ic.deleteSurroundingText(word.length, 0)
+            val out = if (lang == Lang.EN && word.first().isUpperCase()) {
+                fix.replaceFirstChar { it.uppercase() }
+            } else {
+                fix
+            }
+            ic.commitText(out, 1)
+        } catch (e: Exception) {
+            // autocorrect must never break typing
+        }
+    }
+
+    private fun damerauLevenshtein(a: String, b: String): Int {
+        val n = a.length
+        val m = b.length
+        if (kotlin.math.abs(n - m) > 2) return 3
+        val dp = Array(n + 1) { IntArray(m + 1) }
+        for (i in 0..n) dp[i][0] = i
+        for (j in 0..m) dp[0][j] = j
+        for (i in 1..n) {
+            for (j in 1..m) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                var v = minOf(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    v = minOf(v, dp[i - 2][j - 2] + 1)
+                }
+                dp[i][j] = v
+            }
+        }
+        return dp[n][m]
     }
 
     private fun buildEditButtons(pv: PanelView) {
@@ -624,6 +723,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                             return
                         }
                     }
+                    if (prefs.autoCorrect) tryAutoCorrect(ic)
                     ic.commitText(" ", 1)
                     resetTap()
                     stripView?.visibility = View.GONE
