@@ -1435,6 +1435,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             return
         }
         when (mode) {
+            PanelMode.TRANSLATE -> Unit // translate buttons are handled above
             PanelMode.EMOJI -> handleEmojiGridTap(x, y)
             PanelMode.CLIPBOARD -> {
                 val pagerTop = headerH + clipRowH * clipRowsPerPage

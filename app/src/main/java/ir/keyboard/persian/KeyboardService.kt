@@ -915,8 +915,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                         } catch (e: Exception) {
                             // some editors do not need the grant
                         }
-                        val content = androidx.core.view.inputmethod.InputContentInfoCompat
-                            .create(uri, "image/gif", "GIF")
+                        val content = androidx.core.view.inputmethod.InputContentInfoCompat(
+                            uri,
+                            android.content.ClipDescription("GIF", arrayOf("image/gif")),
+                            null,
+                        )
                         sent = androidx.core.view.inputmethod.InputConnectionCompat
                             .commitContent(conn, info, content, 0, null)
                     } catch (e: Exception) {

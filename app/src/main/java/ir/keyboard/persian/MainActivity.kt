@@ -454,10 +454,10 @@ class MainActivity : Activity() {
         root.addView(section("شکل کلیدها"))
         root.addView(card().apply {
             val shapes = listOf(
-                "theme" to ("شکل خود تم" to 9f),
-                "square" to ("مربعی" to 2f),
-                "round" to ("گرد" to 18f),
-                "circle" to ("دایره‌ای" to 25f),
+                "theme" to ("شکل خود تم" to 9),
+                "square" to ("مربعی" to 2),
+                "round" to ("گرد" to 18),
+                "circle" to ("دایره‌ای" to 25),
             )
             shapes.forEachIndexed { i, (id, nameRadius) ->
                 if (i > 0) addView(divider())
