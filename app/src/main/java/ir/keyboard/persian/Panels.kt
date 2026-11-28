@@ -36,9 +36,6 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
         )
         if (showEdit) list += "✎" to ToolbarAction.EDIT
         if (showCalc) list += "🧮" to ToolbarAction.CALC
-        list += "کپی" to ToolbarAction.COPY
-        list += "برش" to ToolbarAction.CUT
-        list += "پیست" to ToolbarAction.PASTE
         list += "‹" to ToolbarAction.CURSOR_LEFT
         list += "›" to ToolbarAction.CURSOR_RIGHT
         list += "⚙" to ToolbarAction.SETTINGS
