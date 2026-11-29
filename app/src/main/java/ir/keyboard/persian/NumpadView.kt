@@ -281,6 +281,11 @@ class NumpadView(context: Context) : View(context) {
             }
 
             Look.GOLD -> {
+                if (b.action == Action.TOGGLE_DIGITS && persianDigits) {
+                    drawThemedKey(canvas, r, theme.primary, pressed)
+                    drawText(canvas, "۱۲۳۴", r, 17f, onPrimary)
+                    return
+                }
                 drawFnKey(canvas, r, pressed)
                 when {
                     b.action == Action.TOGGLE_DIGITS ->
@@ -304,6 +309,16 @@ class NumpadView(context: Context) : View(context) {
             }
         }
     }
+
+    /** Readable text color on top of the theme's primary color. */
+    private val onPrimary: Int
+        get() {
+            val c = theme.primary
+            val lum = (0.299 * android.graphics.Color.red(c) +
+                0.587 * android.graphics.Color.green(c) +
+                0.114 * android.graphics.Color.blue(c)) / 255.0
+            return if (lum < 0.55) 0xFFFFFFFF.toInt() else 0xFF141416.toInt()
+        }
 
     /** A function key in the theme's colors (was the gold gradient). */
     private fun drawFnKey(canvas: Canvas, r: RectF, pressed: Boolean) =
@@ -451,6 +466,14 @@ class NumpadView(context: Context) : View(context) {
             consumed = true
             handler.postDelayed(repeatDelete, 380)
         }
+        if (b.action == Action.TOGGLE_DIGITS) {
+            // fire on press, not release: the pad flips the very moment
+            // the button is touched (Ali: it switched the typing but
+            // the screen never showed the change)
+            persianDigits = !persianDigits
+            listener?.onNumpad(Action.TOGGLE_DIGITS, null)
+            consumed = true
+        }
         invalidate()
     }
 
@@ -459,9 +482,6 @@ class NumpadView(context: Context) : View(context) {
         val b = active
         active = null
         if (commit && b != null && !consumed) {
-            if (b.action == Action.TOGGLE_DIGITS) {
-                persianDigits = !persianDigits
-            }
             val t = when {
                 b.digit -> digitText(b.text!!)
                 b.action == Action.TEXT -> b.text
