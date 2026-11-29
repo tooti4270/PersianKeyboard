@@ -412,7 +412,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
                 faDigits = !faDigits
                 refresh()
             }
-            NumpadView.Action.CLOSE -> requestHideSelf()
+            NumpadView.Action.CLOSE -> requestHideSelf(0)
             NumpadView.Action.SELECT_ALL ->
                 currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
             NumpadView.Action.COPY ->
