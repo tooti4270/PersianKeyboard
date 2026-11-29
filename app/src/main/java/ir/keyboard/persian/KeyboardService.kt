@@ -43,6 +43,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var symbols = false
     private var numbers = false
     private var symbols2 = false
+
+    /** Numbers page digit script: false = English digits (Ali's default), true = Persian. */
+    private var faDigits = false
     private var emojiStripView: EmojiStripView? = null
     private var shift = ShiftState.OFF
 
@@ -329,7 +332,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
         }
         keyboardView?.setState(
-            rows = Layouts.get(lang, symbols, numbers, symbols2),
+            rows = Layouts.get(lang, symbols, numbers, symbols2, faDigits),
             theme = currentTheme(),
             lang = lang,
             symbols = symbols,
@@ -1833,9 +1836,24 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
 
             KeyType.SYMBOLS2 -> {
-                // the =\ key: flip between the two symbol sub-pages
                 resetTap()
-                symbols2 = !symbols2
+                if (numbers) {
+                    // the @?! key on the numbers page: jump to the symbols page
+                    numbers = false
+                    symbols = true
+                    symbols2 = false
+                } else {
+                    // the =\ key: flip between the two symbol sub-pages
+                    symbols2 = !symbols2
+                }
+                refresh()
+            }
+
+            KeyType.DIGITS -> {
+                // the ۱۲۳۴/1234 key on the numbers page: flip the pad's
+                // digits between Persian and English (default English)
+                resetTap()
+                faDigits = !faDigits
                 refresh()
             }
 

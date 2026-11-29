@@ -1,6 +1,6 @@
 package ir.keyboard.persian
 
-enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS, SYMBOLS2 }
+enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS, SYMBOLS2, DIGITS }
 
 enum class KeySize { NORMAL, NUMBER, SMALL }
 
@@ -153,37 +153,62 @@ object Layouts {
     }
 
     /**
-     * The 123 page as a flagship PHONE-DIALER pad (Ali): big English digits
-     * in a 3-wide grid, a strip of extra symbols on top, the dot beside the
-     * zero, and delete on the same row.
+     * The 123 page as a phone dialer in the style Ali picked from a
+     * reference keyboard: a narrow symbols strip down the left edge
+     * (. + × and the separator), the big digit grid in the middle, and a
+     * function column on the right — delete, a ۱۲۳۴/1234 key that flips
+     * the pad between Persian and English digits, a compact space, and
+     * enter. The bottom row keeps back-to-letters and an @?! key that
+     * jumps to the symbols page.
      */
-    fun numbers(lang: Lang): List<Row> {
+    fun numbers(lang: Lang, faDigits: Boolean = false): List<Row> {
         val fa = lang == Lang.FA
-        // a tidy pad: one uniform 3-column grid (columns line up 1-4-7-. /
-        // 2-5-8-0 / 3-6-9-⌫), taller rows, a slight side inset, and the
-        // extra symbols small in a short strip on top
-        val gridInset = 0.05f
+        val d = if (faDigits) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"
+        val stripW = 0.55f
+        val colW = 1.15f
+        fun stripKey(s: String) = Key(s, weight = stripW, size = KeySize.SMALL)
+        fun digKey(i: Int) = Key(d[i].toString(), weight = colW)
+        val inset = 0.02f
         return listOf(
-            Row("-/:;()\$&@\"".map { Key(it.toString(), size = KeySize.SMALL) }, short = true),
-            Row(chars("123"), tall = true, inset = gridInset),
-            Row(chars("456"), tall = true, inset = gridInset),
-            Row(chars("789"), tall = true, inset = gridInset),
             Row(
-                listOf(k("."), k("0"), Key("", type = KeyType.BACK, weight = 1f)),
-                tall = true, inset = gridInset,
+                listOf(
+                    stripKey("."),
+                    digKey(0), digKey(1), digKey(2),
+                    Key("", type = KeyType.BACK, weight = colW),
+                ),
+                tall = true, inset = inset,
             ),
             Row(
                 listOf(
+                    stripKey("+"),
+                    digKey(3), digKey(4), digKey(5),
+                    Key(
+                        if (faDigits) "1234" else "۱۲۳۴",
+                        type = KeyType.DIGITS, weight = colW, size = KeySize.SMALL, fn = true,
+                    ),
+                ),
+                tall = true, inset = inset,
+            ),
+            Row(
+                listOf(
+                    stripKey("×"),
+                    digKey(6), digKey(7), digKey(8),
+                    Key("", type = KeyType.SPACE, weight = colW),
+                ),
+                tall = true, inset = inset,
+            ),
+            Row(
+                listOf(
+                    stripKey(if (fa) "،" else ","),
                     Key(
                         if (fa) "الف" else "ABC",
-                        type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true,
+                        type = KeyType.SYMBOLS, weight = colW, size = KeySize.SMALL, fn = true,
                     ),
-                    // the separator key, in the same spot the comma holds on
-                    // the letters page (Ali: numbers need their separator too)
-                    k(if (fa) "،" else ","),
-                    Key(if (fa) "فارسی" else "English", type = KeyType.SPACE, weight = 3.6f),
-                    Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
-                )
+                    digKey(9),
+                    Key("@?!", type = KeyType.SYMBOLS2, weight = colW, size = KeySize.SMALL, fn = true),
+                    Key("", type = KeyType.ENTER, weight = colW, fn = true),
+                ),
+                inset = inset,
             ),
         )
     }
@@ -193,8 +218,9 @@ object Layouts {
         symbols: Boolean,
         numbers: Boolean = false,
         symbols2: Boolean = false,
+        faDigits: Boolean = false,
     ): List<Row> = when {
-        numbers -> numbers(lang)
+        numbers -> numbers(lang, faDigits)
         symbols -> symbols(lang, symbols2)
         lang == Lang.FA -> persian
         else -> english
