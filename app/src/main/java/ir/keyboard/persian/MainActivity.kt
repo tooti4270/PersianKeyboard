@@ -13,6 +13,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -738,21 +740,59 @@ class MainActivity : Activity() {
             "gradient" to "گرادیان من",
         ) + Themes.ALL.map { it.id to it.name } +
             ClinkThemes.ALL.map { it.id to it.name }
-        for (pair in options.chunked(2)) {
-            val r = row()
-            r.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            for ((id, name) in pair) {
-                r.addView(themeCard(id, name))
+        // search over ~200 themes (Ali could not find "Black White"):
+        // only the grid is rebuilt per keystroke, so the field keeps focus
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fillThemes(query: String) {
+            grid.removeAllViews()
+            val q = query.trim().lowercase()
+            val shown = if (q.isEmpty()) options else options.filter {
+                it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
             }
-            if (pair.size == 1) {
-                r.addView(View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            if (shown.isEmpty()) {
+                grid.addView(TextView(this).apply {
+                    text = "تمی با این اسم پیدا نشد"
+                    textSize = 13f
+                    setTextColor(colSub)
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
                 })
+                return
             }
-            root.addView(r)
+            for (pair in shown.chunked(2)) {
+                val r = row()
+                r.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                for ((id, name) in pair) {
+                    r.addView(themeCard(id, name))
+                }
+                if (pair.size == 1) {
+                    r.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
+                grid.addView(r)
+            }
         }
+        root.addView(card().apply {
+            addView(EditText(this@MainActivity).apply {
+                hint = "جستجوی تم… مثلاً black"
+                textSize = 14f
+                setTextColor(colText)
+                setHintTextColor(colSub)
+                isSingleLine = true
+                addTextChangedListener(object : TextWatcher {
+                    override fun afterTextChanged(s: Editable?) {
+                        fillThemes(s?.toString() ?: "")
+                    }
+
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                })
+            })
+        })
+        fillThemes("")
+        root.addView(grid)
         setContentView(pageScroll(root))
     }
 
