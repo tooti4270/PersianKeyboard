@@ -284,7 +284,7 @@ class NumpadView(context: Context) : View(context) {
                 drawFnKey(canvas, r, pressed)
                 when {
                     b.action == Action.TOGGLE_DIGITS ->
-                        drawText(canvas, if (persianDigits) "1234" else "۱۲۳۴", r, 17f, ink)
+                        drawText(canvas, if (persianDigits) "۱۲۳۴" else "1234", r, 17f, ink)
                     b.icon != null -> drawIcon(canvas, b.icon, r, dp(32f), ink)
                     b.text != null -> drawText(canvas, b.text, r, 20f, ink)
                 }
@@ -459,6 +459,9 @@ class NumpadView(context: Context) : View(context) {
         val b = active
         active = null
         if (commit && b != null && !consumed) {
+            if (b.action == Action.TOGGLE_DIGITS) {
+                persianDigits = !persianDigits
+            }
             val t = when {
                 b.digit -> digitText(b.text!!)
                 b.action == Action.TEXT -> b.text
