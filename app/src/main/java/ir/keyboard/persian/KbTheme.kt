@@ -1,5 +1,11 @@
 package ir.keyboard.persian
 
+import android.graphics.Color
+
+/** Relative luminance of a color's RGB (alpha ignored), 0 black .. 1 white. */
+private fun lumOf(c: Int): Float =
+    (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+
 data class KbTheme(
     val background: Int,
     val key: Int,
@@ -20,6 +26,31 @@ data class KbTheme(
     /** Scales the gaps between keys (tighter = bigger keys). */
     val gapScale: Float = 1f,
 ) {
+    /**
+     * Text color for elements drawn directly on the background (toolbar,
+     * panel headers, dashboard labels, messages). Nearly every theme's
+     * [text] already contrasts with its background, so this is just [text].
+     * Inverted themes like Black White — dark text meant for white keys,
+     * on a black background — would otherwise render all that chrome
+     * invisible (dark on black: Ali's "the toolbar items are gone").
+     */
+    val onBgText: Int
+        get() = if (kotlin.math.abs(lumOf(text) - lumOf(background)) >= 0.28f) {
+            text
+        } else if (lumOf(background) < 0.5f) {
+            0xFFF5F5F7.toInt()
+        } else {
+            0xFF141416.toInt()
+        }
+
+    /** [onBgText]'s quieter sibling, for hints/labels on the background. */
+    val onBgHint: Int
+        get() = if (kotlin.math.abs(lumOf(hint) - lumOf(background)) >= 0.22f) {
+            hint
+        } else {
+            (onBgText and 0x00FFFFFF) or 0x99000000.toInt()
+        }
+
     companion object {
         val LIGHT = KbTheme(
             background = 0xFFE9E9EB.toInt(),

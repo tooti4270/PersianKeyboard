@@ -65,7 +65,7 @@ class ToolbarView(context: Context, private val theme: KbTheme) : View(context) 
         canvas.drawColor(theme.background)
         val slots = slots()
         val slot = width / slots.size.toFloat()
-        paint.color = theme.hint
+        paint.color = theme.onBgHint
         slots.forEachIndexed { i, (label, action) ->
             paint.textSize = when {
                 action == ToolbarAction.CURSOR_LEFT || action == ToolbarAction.CURSOR_RIGHT -> dp(30f)
@@ -168,13 +168,13 @@ class StripView(context: Context, private val theme: KbTheme) : View(context) {
         paint.textSize = dp(14f)
         canvas.drawText("تمام", dp(28f), height / 2f + dp(5f), paint)
         if (items.isEmpty()) {
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.textSize = dp(13f)
             canvas.drawText(hintText, width / 2f, height / 2f + dp(5f), paint)
         } else {
             val startX = dp(56f)
             val cellW = (width - startX) / maxOf(1, min(items.size, 8)).toFloat()
-            paint.color = theme.text
+            paint.color = theme.onBgText
             items.take(8).forEachIndexed { i, item ->
                 paint.textSize = if (item.length > 2) dp(13f) else dp(24f)
                 val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2f
@@ -684,7 +684,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     /** FrostKeys-style bottom bar: back to the keyboard on the right, emoji search on the left. */
     private fun drawBottomBar(canvas: Canvas) {
         val top = height - bottomBarH
-        paint.color = theme.hint
+        paint.color = theme.onBgHint
         paint.alpha = 60
         canvas.drawRect(0f, top, width.toFloat(), top + 1f, paint)
         paint.alpha = 255
@@ -699,7 +699,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         if (mode == PanelMode.EMOJI || mode == PanelMode.CLIPBOARD) {
             paint.textAlign = Paint.Align.CENTER
             paint.textSize = dp(16f)
-            paint.color = theme.text
+            paint.color = theme.onBgText
             canvas.drawText("⌫ حذف", width / 2f, top + bottomBarH / 2f + dp(5f), paint)
         }
         paint.textAlign = Paint.Align.LEFT
@@ -708,13 +708,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun drawHeaderBackTitle(canvas: Canvas, title: String) {
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = dp(16f)
-        paint.color = theme.text
+        paint.color = theme.onBgText
         canvas.drawText(title, width / 2f, headerH / 2f + dp(5f), paint)
         paint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawPager(canvas: Canvas, top: Float, page: Int, count: Int) {
-        paint.color = theme.hint
+        paint.color = theme.onBgHint
         paint.textSize = dp(22f)
         paint.textAlign = Paint.Align.CENTER
         canvas.drawText("‹", dp(30f), top + pagerH / 2f + dp(7f), paint)
@@ -730,7 +730,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val viewH = cellH * 5
         if (gifThumbs.isEmpty()) {
             paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.textSize = dp(14f)
             val lines = (gifMessage ?: "…").split("\n")
             lines.forEachIndexed { i, line ->
@@ -787,7 +787,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             val trackH = viewH
             val thumbH = maxOf(dp(24f), trackH * viewH / emojiContentH())
             val y = top + (emojiScrollY / maxEmojiScroll()) * (trackH - thumbH)
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.alpha = 110
             canvas.drawRoundRect(width - dp(5f), y, width - dp(2f), y + thumbH, dp(2f), dp(2f), paint)
             paint.alpha = 255
@@ -798,10 +798,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         drawHeaderBackTitle(canvas, "ترجمه")
         val pad = dp(14f)
         val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
-        tp.color = theme.hint
+        tp.color = theme.onBgHint
         tp.textSize = dp(12f)
         canvas.drawText("متن:", width - pad, headerH + dp(18f), tp)
-        tp.color = theme.text
+        tp.color = theme.onBgText
         tp.textSize = dp(15f)
         val srcLayout = android.text.StaticLayout.Builder
             .obtain(translateSource, 0, translateSource.length, tp, (width - 2 * pad).toInt())
@@ -813,10 +813,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         srcLayout.draw(canvas)
         canvas.restore()
         val resultTop = headerH + dp(24f) + srcLayout.height + dp(16f)
-        tp.color = theme.hint
+        tp.color = theme.onBgHint
         tp.textSize = dp(12f)
         canvas.drawText("ترجمه ($translateDirText):", width - pad, resultTop, tp)
-        tp.color = theme.text
+        tp.color = theme.onBgText
         tp.textSize = dp(15f)
         val shown = if (translateBusy) "… در حال ترجمه" else translateResult
         val resLayout = android.text.StaticLayout.Builder
@@ -863,7 +863,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val emojis = currentEmojis()
         if (!isKaomojiTab && emojis.isEmpty()) {
             paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.textSize = dp(15f)
             canvas.drawText(
                 if (isFavTab) "هنوز موردعلاقه‌ای نداری؛ روی یک ایموجی نگه دار تا اینجا بیاید"
@@ -885,7 +885,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             val cols = 2
             val cellW = width / cols.toFloat()
             paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.text
+            paint.color = theme.onBgText
             paint.textSize = dp(17f)
             val from = firstRow * cols
             val to = minOf(EmojiData.KAOMOJI.size, (lastRow + 1) * cols)
@@ -901,7 +901,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             val cols = gridCols
             val cellW = width / cols.toFloat()
             paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.text
+            paint.color = theme.onBgText
             val emojiSize = if (compactGrid) dp(24f) else dp(29f)
             paint.textSize = emojiSize
             // favorites membership as a set, rebuilt only when the list
@@ -936,7 +936,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             val trackH = viewH - dp(8f)
             val thumbH = maxOf(dp(24f), trackH * viewH / content)
             val thumbY = trackTop + (trackH - thumbH) * (emojiScrollY / maxEmojiScroll())
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.alpha = 110
             rect.set(width - dp(5f), thumbY, width - dp(2f), thumbY + thumbH)
             canvas.drawRoundRect(rect, dp(2f), dp(2f), paint)
@@ -978,7 +978,9 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 rect.set(tabW * t + dp(4f), tabsTop + dp(4f), tabW * (t + 1) - dp(4f), tabsTop + headerH - dp(4f))
                 canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
             }
-            paint.color = theme.text
+            // the selected tab's glyph sits on a key-colored pill (key text),
+            // the rest sit directly on the background
+            paint.color = if (t == tab) theme.text else theme.onBgText
             paint.textSize = if (glyph.length > 2) dp(13f) else dp(21f)
             val baseline = tabsTop + headerH / 2f - (paint.descent() + paint.ascent()) / 2f
             canvas.drawText(glyph, tabW * t + tabW / 2f, baseline, paint)
@@ -992,7 +994,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val cellW = width / cols.toFloat()
         val rowH = cellH
         paint.textAlign = Paint.Align.CENTER
-        paint.color = theme.text
+        paint.color = theme.onBgText
         paint.textSize = dp(17f)
         val start = page * 10
         for (i in 0 until 10) {
@@ -1063,14 +1065,14 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             drawHeaderBackTitle(canvas, "کلیپ‌بورد")
             paint.textAlign = Paint.Align.RIGHT
             paint.textSize = dp(13f)
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             canvas.drawText("پاک‌کردن تاریخچه", width - dp(14f), headerH / 2f + dp(5f), paint)
             paint.textAlign = Paint.Align.LEFT
         }
         val rows = clipRows()
         if (rows.isEmpty()) {
             paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.hint
+            paint.color = theme.onBgHint
             paint.textSize = dp(15f)
             canvas.drawText(if (incognitoNote) "حالت ناشناس فعال است" else "چیزی کپی نشده", width / 2f, headerH + clipRowH * 3, paint)
             paint.textAlign = Paint.Align.LEFT
@@ -1084,7 +1086,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             when (val row = rows[idx]) {
                 is ClipRow.Label -> {
                     paint.textAlign = Paint.Align.RIGHT
-                    paint.color = theme.hint
+                    paint.color = theme.onBgHint
                     paint.textSize = dp(13f)
                     canvas.drawText(row.text, width - dp(16f), top + clipRowH / 2f + dp(4f), paint)
                     paint.textAlign = Paint.Align.LEFT
@@ -1127,7 +1129,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     /** Word-wrapped full text of a clipboard item (long-press → مشاهده). */
     private fun drawClipPreview(canvas: Canvas, text: String) {
-        paint.color = theme.text
+        paint.color = theme.onBgText
         paint.textSize = dp(15f)
         paint.textAlign = Paint.Align.RIGHT
         val maxW = width - dp(32f)
@@ -1273,7 +1275,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                         val fm = paint.fontMetrics
                         canvas.drawText(tile.icon, cx, top + dp(37f) - (fm.ascent + fm.descent) / 2, paint)
                         paint.textSize = dp(11.5f)
-                        paint.color = theme.hint
+                        paint.color = theme.onBgHint
                         canvas.drawText(tile.label, cx, top + dp(88f), paint)
                     }
                     paint.textAlign = Paint.Align.LEFT
@@ -1304,7 +1306,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                             paint.style = Paint.Style.FILL
                         }
                         if (id == m.currentTheme) {
-                            paint.color = theme.text
+                            paint.color = theme.onBgText
                             paint.style = Paint.Style.STROKE
                             paint.strokeWidth = dp(2f)
                             canvas.drawCircle(cx, cy, rad + dp(3f), paint)
@@ -1323,6 +1325,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     paint.textSize = dp(22f)
                     canvas.drawText("＋", width - dp(36f), y + h / 2f + dp(8f), paint)
                     canvas.drawText("−", dp(36f), y + h / 2f + dp(8f), paint)
+                    // the caption between the buttons sits on the background
+                    paint.color = theme.onBgText
                     paint.textSize = dp(14.5f)
                     canvas.drawText("ارتفاع صفحه‌کلید: ${m.heightPercent}٪", width / 2f, y + h / 2f + dp(5f), paint)
                     paint.textAlign = Paint.Align.LEFT

@@ -148,6 +148,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             chip.visibility = View.GONE
         }
         chipView = chip
+        if (!clipListenerRegistered) {
+            clipListenerRegistered = true
+            (getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager)
+                ?.addPrimaryClipChangedListener(clipChangedListener)
+        }
 
         // flagship emoji quick strip directly above the keys (Ali): his
         // most-used emojis, one tap to insert; order frozen while typing
@@ -272,17 +277,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         exitSearch()
         captureClip()
         updateEmojiStrip()
-        // clipboard suggestion chip (only for a clip not suggested/dismissed before)
-        val chip = chipView
-        if (chip != null) {
-            val cur = if (prefs.clipSuggestion && !prefs.incognito && !sessionPrivate) currentClipText() else null
-            if (cur != null && cur != lastClipSuggested) {
-                chip.text = cur
-                chip.visibility = View.VISIBLE
-            } else {
-                chip.visibility = View.GONE
-            }
-        }
+        refreshClipChip()
         applyLayoutMode()
         if (panelShown) showKeyboard() else refresh()
     }
@@ -1387,6 +1382,36 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     // ------------------------------------------------------------ clipboard
+
+    private var clipListenerRegistered = false
+
+    private val clipChangedListener =
+        ClipboardManager.OnPrimaryClipChangedListener { refreshClipChip(newCopy = true) }
+
+    /**
+     * Show or hide the paste-suggestion chip for the current clipboard
+     * text. It used to be evaluated only in onStartInputView, so a copy
+     * made while the keyboard was already open — or in an app that never
+     * restarts its input view — never produced a suggestion (Ali: «بعضی
+     * جاها نمایش نمیده»). A primary-clip listener now re-evaluates it the
+     * moment anything is copied, and a fresh copy re-arms a suggestion
+     * that was dismissed or pasted before.
+     */
+    private fun refreshClipChip(newCopy: Boolean = false) {
+        val chip = chipView ?: return
+        val cur = if (prefs.clipSuggestion && !prefs.incognito && !sessionPrivate) {
+            currentClipText()
+        } else {
+            null
+        }
+        if (newCopy && cur != null) lastClipSuggested = null
+        if (cur != null && cur != lastClipSuggested && !panelShown) {
+            chip.text = cur
+            chip.visibility = View.VISIBLE
+        } else {
+            chip.visibility = View.GONE
+        }
+    }
 
     private fun currentClipText(): String? = try {
         val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
