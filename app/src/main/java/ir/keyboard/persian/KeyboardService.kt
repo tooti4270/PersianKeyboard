@@ -14,7 +14,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 
-class KeyboardService : InputMethodService(), KeyboardView.Listener {
+class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.Listener {
 
     private lateinit var prefs: Prefs
     private var keyboardView: KeyboardView? = null
@@ -30,6 +30,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var rootView: LinearLayout? = null
     private var builtTheme: KbTheme? = null
     private var panelShown = false
+
+    /** The supplied numpad view (theme-colored), shown in numbers mode. */
+    private var numpadView: NumpadView? = null
+    private var numpadShown = false
 
     // optional features (all gated by settings toggles)
     private var searchMode = false
@@ -250,6 +254,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pv.onDashTheme = { id -> onDashTheme(id) }
         pv.onDashPageChanged = { page -> dashPageState = page }
         panelView = pv
+
+        val nv = NumpadView(this)
+        nv.listener = this
+        numpadView = nv
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
@@ -325,6 +333,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (builtTheme != currentTheme()) {
             val wasPanel = panelShown
             buildViews()
+            numpadShown = false
             if (wasPanel) {
                 panelView?.let { setInputView(it) }
             } else {
@@ -339,6 +348,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             shiftState = shift,
             typeface = if (lang == Lang.FA || prefs.keyFont == "vazir") faTypeface() else englishTypeface,
         )
+        // the supplied numpad replaces the keyboard rows in numbers mode
+        numpadView?.setState(
+            lang, faDigits,
+            if (lang == Lang.FA || prefs.keyFont == "vazir") faTypeface() else englishTypeface,
+            currentTheme(),
+        )
+        if (!panelShown) {
+            val wantNumpad = numbers
+            if (wantNumpad != numpadShown) {
+                numpadShown = wantNumpad
+                if (wantNumpad) numpadView?.let { setInputView(it) }
+                else rootView?.let { setInputView(it) }
+            }
+        }
         // buildViews() (on a theme change) creates a fresh unpadded root;
         // without this the one-handed/floating layout silently drops
         applyLayoutMode()
@@ -361,6 +384,68 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             ToolbarAction.SETTINGS -> showPanel(PanelMode.DASHBOARD)
             ToolbarAction.CURSOR_LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
             ToolbarAction.CURSOR_RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+        }
+    }
+
+    /** Actions of the supplied numpad view, routed through the same
+     *  handlers the keyboard rows and the toolbar use. */
+    override fun onNumpad(action: NumpadView.Action, text: String?) {
+        when (action) {
+            NumpadView.Action.TEXT -> if (!text.isNullOrEmpty()) onKey(Key(text), false)
+            NumpadView.Action.BACK -> onKey(Key("", type = KeyType.BACK), false)
+            NumpadView.Action.SPACE -> onKey(Key("", type = KeyType.SPACE), false)
+            NumpadView.Action.ENTER -> onKey(Key("", type = KeyType.ENTER), false)
+            NumpadView.Action.LETTERS -> {
+                resetTap()
+                numbers = false
+                refresh()
+            }
+            NumpadView.Action.SYMBOLS -> {
+                resetTap()
+                numbers = false
+                symbols = true
+                symbols2 = false
+                refresh()
+            }
+            NumpadView.Action.TOGGLE_DIGITS -> {
+                resetTap()
+                faDigits = !faDigits
+                refresh()
+            }
+            NumpadView.Action.CLOSE -> requestHideSelf()
+            NumpadView.Action.SELECT_ALL ->
+                currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+            NumpadView.Action.COPY ->
+                currentInputConnection?.performContextMenuAction(android.R.id.copy)
+            NumpadView.Action.CUT ->
+                currentInputConnection?.performContextMenuAction(android.R.id.cut)
+            NumpadView.Action.PASTE ->
+                currentInputConnection?.performContextMenuAction(android.R.id.paste)
+            NumpadView.Action.LEFT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+            NumpadView.Action.RIGHT -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+            NumpadView.Action.SETTINGS -> showPanel(PanelMode.DASHBOARD)
+            NumpadView.Action.EMOJI -> showPanel(PanelMode.EMOJI)
+            NumpadView.Action.GLOBE -> try {
+                (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                    ?.showInputMethodPicker()
+            } catch (e: Exception) {
+            }
+            NumpadView.Action.LANG_EN -> {
+                lang = Lang.EN
+                prefs.lang = lang
+                symbols = false
+                shift = ShiftState.OFF
+                resetTap()
+                refresh()
+            }
+            NumpadView.Action.LANG_FA -> {
+                lang = Lang.FA
+                prefs.lang = lang
+                symbols = false
+                shift = ShiftState.OFF
+                resetTap()
+                refresh()
+            }
         }
     }
 
@@ -1057,7 +1142,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun showKeyboard() {
         panelShown = false
-        rootView?.let { setInputView(it) }
+        if (numbers) numpadView?.let { setInputView(it) } else rootView?.let { setInputView(it) }
+        numpadShown = numbers
         refresh()
     }
 
