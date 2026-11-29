@@ -3,7 +3,12 @@ package ir.keyboard.persian
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -90,7 +95,11 @@ class MainActivity : Activity() {
         if (currentPage != "home") showHome() else super.onBackPressed()
     }
 
-    private var lockPromptShowing = false
+    // process-wide on purpose: as an instance field it reset whenever the
+    // activity was recreated, which let the lock prompt double-fire
+    private companion object {
+        var lockPromptShowing = false
+    }
 
     override fun onResume() {
         super.onResume()
@@ -532,6 +541,7 @@ class MainActivity : Activity() {
                     prefs.gradA = 0
                     prefs.gradB = 0
                     prefs.gradKey = 0
+                    prefs.keyShape = "theme"
                     Toast.makeText(
                         this@MainActivity, "همهٔ شخصی‌سازی‌ها پاک شد ✓", Toast.LENGTH_SHORT,
                     ).show()
@@ -638,7 +648,12 @@ class MainActivity : Activity() {
             val uri = data?.data
             if (uri != null) {
                 try {
-                    val text = contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                    // capped read: an arbitrary "JSON" file from the picker
+                    // must not be slurped whole into memory on the UI thread
+                    // (a huge one died with an OutOfMemoryError — an Error,
+                    // which catch (Exception) cannot catch; hence Throwable)
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader()
+                        ?.readTextCapped(4_000_000) ?: ""
                     val json = org.json.JSONObject(text)
                     val map = mutableMapOf<String, Any?>()
                     val keys = json.keys()
@@ -649,10 +664,13 @@ class MainActivity : Activity() {
                             is Double -> map[k] = if (v % 1.0 == 0.0) v.toLong() else v
                         }
                     }
-                    prefs.importAll(map)
-                    Toast.makeText(this, "پشتیبان بازیابی شد ✓", Toast.LENGTH_SHORT).show()
-                    showSettings()
-                } catch (e: Exception) {
+                    if (prefs.importAll(map)) {
+                        Toast.makeText(this, "پشتیبان بازیابی شد ✓", Toast.LENGTH_SHORT).show()
+                        showSettings()
+                    } else {
+                        Toast.makeText(this, "فایل پشتیبان خوانا نیست", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Throwable) {
                     Toast.makeText(this, "فایل پشتیبان خوانا نیست", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -661,25 +679,45 @@ class MainActivity : Activity() {
         if ((requestCode == 41 || requestCode == 42) && resultCode == RESULT_OK) {
             val uri = data?.data
             if (uri != null) {
-                try {
-                    val file = File(filesDir, if (requestCode == 41) "custom_bg.jpg" else "custom_key.jpg")
+                // the copy runs off the UI thread and is size-capped: copying
+                // a huge photo on the main thread visibly froze the page
+                val isBg = requestCode == 41
+                val file = File(filesDir, if (isBg) "custom_bg.jpg" else "custom_key.jpg")
+                Thread {
                     var copied = false
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(file).use { out -> input.copyTo(out) }
-                        copied = true
+                    try {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(file).use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > 30_000_000L) throw java.io.IOException("photo too large")
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                            copied = true
+                        }
+                    } catch (e: Exception) {
+                        copied = false
                     }
-                    if (copied) {
-                        if (requestCode == 41) prefs.customBgImage = file.absolutePath
-                        else prefs.customKeyImage = file.absolutePath
-                        Toast.makeText(this, "عکس ذخیره شد ✓", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (copied) {
+                            if (isBg) prefs.customBgImage = file.absolutePath
+                            else prefs.customKeyImage = file.absolutePath
+                            Toast.makeText(this, "عکس ذخیره شد ✓", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
+                        }
+                        if (currentPage == "customize") showCustomize()
                     }
-                } catch (e: Exception) {
-                    Toast.makeText(this, "خطا در خواندن عکس", Toast.LENGTH_SHORT).show()
-                }
+                }.start()
+            } else {
+                showCustomize()
             }
-            showCustomize()
         }
     }
 
@@ -764,7 +802,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 for ((id, name) in pair) {
-                    r.addView(themeCard(id, name))
+                    r.addView(themeCardCached(id, name))
                 }
                 if (pair.size == 1) {
                     r.addView(View(this).apply {
@@ -812,83 +850,10 @@ class MainActivity : Activity() {
             prefs.theme = id
             showThemes()
         }
-        val preview = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = GradientDrawable().apply {
-                setColor(t.background)
-                cornerRadius = dp(10).toFloat()
-            }
-        }
-        val previewRows = listOf(
-            listOf("ص", "ث", "ق", "ف", "ع", "ه"),
-            listOf("ش", "س", "ی", "ب", "ل", "ا"),
-        )
-        for (rowKeys in previewRows) {
-            preview.addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_RTL
-                for (k in rowKeys) {
-                    addView(TextView(this@MainActivity).apply {
-                        text = k
-                        textSize = 12f
-                        gravity = Gravity.CENTER
-                        setTextColor(t.text)
-                        background = GradientDrawable().apply {
-                            setColor(t.key)
-                            cornerRadius = dp(4).toFloat()
-                        }
-                        layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f).apply {
-                            setMargins(dp(1), dp(1), dp(1), dp(1))
-                        }
-                    })
-                }
-            })
-        }
-        preview.addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            addView(TextView(this@MainActivity).apply {
-                text = "!#1"
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(t.text)
-                background = GradientDrawable().apply {
-                    setColor(t.fnKey)
-                    cornerRadius = dp(4).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1.1f).apply {
-                    setMargins(dp(1), dp(1), dp(1), dp(1))
-                }
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = if (id == "system") "سیستم" else name
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(t.hint)
-                background = GradientDrawable().apply {
-                    setColor(t.key)
-                    cornerRadius = dp(4).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(0, dp(26), 2.6f).apply {
-                    setMargins(dp(1), dp(1), dp(1), dp(1))
-                }
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "⏎"
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(t.text)
-                background = GradientDrawable().apply {
-                    setColor(t.fnKey)
-                    cornerRadius = dp(4).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1.1f).apply {
-                    setMargins(dp(1), dp(1), dp(1), dp(1))
-                }
-            })
-        })
-        c.addView(preview)
+        // the preview is ONE canvas-drawn view; the old card built ~17 nested
+        // views and ~16 drawables per theme, and with ~200 themes on the page
+        // that crawled and could OOM-crash it (Ali's report)
+        c.addView(ThemePreviewView(this, t, if (id == "system") "سیستم" else name))
         val nameRow = row()
         nameRow.addView(TextView(this).apply {
             text = name
@@ -897,16 +862,39 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(0, dp(6), 0, 0)
         })
-        if (prefs.theme == id) {
-            nameRow.addView(TextView(this).apply {
-                text = "✓ فعال"
-                textSize = 12f
-                setTextColor(colAccent)
-                setPadding(0, dp(6), 0, 0)
-            })
+        val badge = TextView(this).apply {
+            text = "✓ فعال"
+            textSize = 12f
+            setTextColor(colAccent)
+            setPadding(0, dp(6), 0, 0)
+            visibility = if (prefs.theme == id) View.VISIBLE else View.GONE
         }
+        nameRow.addView(badge)
         c.addView(nameRow)
+        themeBadges[id] = badge
         return c
+    }
+
+    // Built cards are reused across searches and page rebuilds instead of
+    // being re-inflated every time; only the gradient/dynamic previews can
+    // change, and those are keyed by this signature.
+    private val themeCardCache = mutableMapOf<String, View>()
+    private val themeBadges = mutableMapOf<String, TextView>()
+    private var themeCardCacheSig: String? = null
+
+    private fun themeCardCached(id: String, name: String): View {
+        val sig = "${prefs.gradA}|${prefs.gradB}|${prefs.gradKey}|" +
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+        if (sig != themeCardCacheSig) {
+            themeCardCacheSig = sig
+            themeCardCache.clear()
+            themeBadges.clear()
+        }
+        val card = themeCardCache.getOrPut(id) { themeCard(id, name) }
+        (card.parent as? android.view.ViewGroup)?.removeView(card)
+        themeBadges[id]?.visibility =
+            if (prefs.theme == id) View.VISIBLE else View.GONE
+        return card
     }
 
     // ------------------------------------------------------------ sounds page
@@ -1281,7 +1269,13 @@ class MainActivity : Activity() {
                     FileOutputStream(out).use { input.copyTo(it) }
                 }
                 runOnUiThread {
-                    progress.dismiss()
+                    // the activity may be gone by now; dismiss() on a dead
+                    // window throws and would crash the success path itself
+                    try {
+                        progress.dismiss()
+                    } catch (e: Exception) {
+                    }
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     try {
                         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
                         startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -1295,10 +1289,107 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    progress.dismiss()
+                    try {
+                        progress.dismiss()
+                    } catch (e2: Exception) {
+                    }
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     Toast.makeText(this, "دانلود ناموفق بود؛ اینترنت را بررسی کن.", Toast.LENGTH_SHORT).show()
                 }
             }
         }.start()
     }
+}
+
+/**
+ * One theme's gallery preview drawn on a Canvas: background, two letter
+ * rows and a bottom row in the theme's own colors. Replaces a ~17-view
+ * nested layout per card (the themes page builds ~200 cards).
+ */
+private class ThemePreviewView(
+    context: android.content.Context,
+    private val t: KbTheme,
+    private val label: String,
+) : View(context) {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val rect = RectF()
+
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+    private fun sp(v: Float) = v * resources.displayMetrics.scaledDensity
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(88f).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = dp(6f)
+        val gap = dp(2f)
+        val rowH = dp(24f)
+        // background (a gradient when the theme defines one)
+        if (t.bgEnd != 0) {
+            paint.shader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                t.background, t.bgEnd, Shader.TileMode.CLAMP,
+            )
+        }
+        paint.color = t.background
+        rect.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+        paint.shader = null
+
+        val keyRadius = minOf(dp(t.keyRadius * 0.55f), dp(6f))
+        val rows = listOf(
+            listOf("ص", "ث", "ق", "ف", "ع", "ه"),
+            listOf("ش", "س", "ی", "ب", "ل", "ا"),
+        )
+        rows.forEachIndexed { r, keys ->
+            val top = pad + r * (rowH + gap)
+            val cellW = (width - 2 * pad - (keys.size - 1) * gap) / keys.size
+            keys.forEachIndexed { i, k ->
+                // RTL: the first letter sits at the right
+                val left = width - pad - (i + 1) * cellW - i * gap
+                paint.color = t.key
+                rect.set(left, top, left + cellW, top + rowH)
+                canvas.drawRoundRect(rect, keyRadius, keyRadius, paint)
+                paint.color = t.text
+                paint.textSize = sp(12f)
+                val fm = paint.fontMetrics
+                canvas.drawText(k, left + cellW / 2f, top + rowH / 2f - (fm.ascent + fm.descent) / 2f, paint)
+            }
+        }
+        // bottom row: fn key / labelled space / enter, weights 1.1 : 2.6 : 1.1
+        val top = pad + 2 * (rowH + gap)
+        val totalW = width - 2 * pad - 2 * gap
+        val wFn = totalW * (1.1f / 4.8f)
+        val wSpace = totalW * (2.6f / 4.8f)
+        var right = width - pad
+        fun segment(w: Float, bg: Int, text: String, color: Int) {
+            val left = right - w
+            paint.color = bg
+            rect.set(left, top, right, top + rowH)
+            canvas.drawRoundRect(rect, keyRadius, keyRadius, paint)
+            paint.color = color
+            paint.textSize = sp(11f)
+            val fm = paint.fontMetrics
+            canvas.drawText(text, left + w / 2f, top + rowH / 2f - (fm.ascent + fm.descent) / 2f, paint)
+            right = left - gap
+        }
+        segment(wFn, t.fnKey, "!#1", t.text)
+        segment(wSpace, t.key, label, t.hint)
+        segment(wFn, t.fnKey, "⏎", t.text)
+    }
+}
+
+/** readText with a hard cap: throws once the input grows past [maxChars]. */
+private fun java.io.BufferedReader.readTextCapped(maxChars: Int): String {
+    val sb = StringBuilder()
+    val buf = CharArray(8192)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        sb.append(buf, 0, n)
+        if (sb.length > maxChars) throw java.io.IOException("input too large")
+    }
+    return sb.toString()
 }

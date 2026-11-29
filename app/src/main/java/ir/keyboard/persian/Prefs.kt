@@ -359,12 +359,23 @@ class Prefs(context: Context) {
      * which every getInt threw ClassCastException and the app crash-looped.
      * The store is cleared first, so a restore is a restore, not a merge.
      */
-    fun importAll(values: Map<String, Any?>) {
+    /**
+     * Restores a backup. Returns false (and changes NOTHING) when the map
+     * holds none of our keys — a valid-JSON-but-not-a-backup file must never
+     * wipe the store (audit finding: the clear used to run unconditionally).
+     * Range-limited ints are clamped so a hand-edited backup cannot store
+     * a 0-height or 50x-text keyboard.
+     */
+    fun importAll(values: Map<String, Any?>): Boolean {
+        val recognized = values.keys.any {
+            it in INT_KEYS || it in LONG_KEYS || it in BOOL_KEYS || it in STRING_KEYS
+        }
+        if (!recognized) return false
         val e = sp.edit()
         e.clear()
         for ((k, v) in values) {
             when {
-                k in INT_KEYS -> (v as? Number)?.let { e.putInt(k, it.toInt()) }
+                k in INT_KEYS -> (v as? Number)?.let { e.putInt(k, clampedInt(k, it.toInt())) }
                 k in LONG_KEYS -> (v as? Number)?.let { e.putLong(k, it.toLong()) }
                 k in BOOL_KEYS -> (v as? Boolean)?.let { e.putBoolean(k, it) }
                 k in STRING_KEYS -> (v as? String)?.let { e.putString(k, it) }
@@ -372,6 +383,14 @@ class Prefs(context: Context) {
             }
         }
         e.apply()
+        return true
+    }
+
+    private fun clampedInt(key: String, value: Int): Int = when (key) {
+        "height_percent" -> value.coerceIn(80, 120)
+        "key_text_scale" -> value.coerceIn(70, 140)
+        "vibration_strength" -> value.coerceIn(0, 100)
+        else -> value
     }
 
     /**
@@ -408,15 +427,30 @@ class Prefs(context: Context) {
         get() = sp.getString("key_shape", "theme") ?: "theme"
         set(v) = sp.edit().putString("key_shape", v).apply()
 
-    /** Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001. */
+    /**
+     * Text shortcuts: entries "shortcut\u0002expansion" joined with \u0001.
+     * The parse is cached against the raw stored string — this getter runs
+     * on every spacebar press, and re-splitting every time was pure churn;
+     * keying the cache by the raw value keeps it always fresh.
+     */
+    private var shortcutsRaw: String? = null
+    private var shortcutsParsed: List<Pair<String, String>> = emptyList()
+
     var shortcuts: List<Pair<String, String>>
-        get() = (sp.getString("shortcuts", "") ?: "")
-            .split("\u0001")
-            .filter { it.isNotEmpty() }
-            .mapNotNull { e ->
-                val i = e.indexOf('\u0002')
-                if (i > 0) e.substring(0, i) to e.substring(i + 1) else null
+        get() {
+            val raw = sp.getString("shortcuts", "") ?: ""
+            if (raw != shortcutsRaw) {
+                shortcutsRaw = raw
+                shortcutsParsed = raw
+                    .split("\u0001")
+                    .filter { it.isNotEmpty() }
+                    .mapNotNull { e ->
+                        val i = e.indexOf('\u0002')
+                        if (i > 0) e.substring(0, i) to e.substring(i + 1) else null
+                    }
             }
+            return shortcutsParsed
+        }
         set(value) = sp.edit().putString(
             "shortcuts",
             value.joinToString("\u0001") { "${it.first}\u0002${it.second}" }

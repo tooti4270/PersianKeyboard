@@ -77,6 +77,8 @@ class KeyboardView(context: Context) : View(context) {
     private var pressStartMs = 0L
     private val clipPath = Path()
     private var bgBmp: Bitmap? = null
+    private var gradShader: LinearGradient? = null
+    private var gradShaderSig: String? = null
     private var keyBmp: Bitmap? = null
     private var loadedImgSig: String? = null
 
@@ -96,13 +98,33 @@ class KeyboardView(context: Context) : View(context) {
         val sig = prefs.customBgImage + "|" + prefs.customKeyImage
         if (sig == loadedImgSig) return
         loadedImgSig = sig
+        val oldBg = bgBmp
+        val oldKey = keyBmp
         bgBmp = decodeImage(prefs.customBgImage)
         keyBmp = decodeImage(prefs.customKeyImage)
+        if (oldBg !== bgBmp) oldBg?.recycle()
+        if (oldKey !== keyBmp) oldKey?.recycle()
     }
 
     private fun decodeImage(path: String): Bitmap? = try {
-        if (path.isEmpty()) null else BitmapFactory.decodeFile(path)
-    } catch (e: Exception) {
+        if (path.isEmpty()) {
+            null
+        } else {
+            // bounded decode: a full-resolution camera photo is ~190 MB as
+            // ARGB, and its OutOfMemoryError (an Error, not an Exception)
+            // escaped the old catch and crash-looped the keyboard on every
+            // open, because the path persists in prefs (audit finding)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            val longest = maxOf(bounds.outWidth, bounds.outHeight)
+            while (longest / sample > 1024) sample *= 2
+            BitmapFactory.decodeFile(
+                path,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        }
+    } catch (e: Throwable) {
         null
     }
 
@@ -382,10 +404,17 @@ class KeyboardView(context: Context) : View(context) {
             tmpRect.set(dx, dy, dx + dw, dy + dh)
             canvas.drawBitmap(bg, null, tmpRect, null)
         } else if (theme.bgEnd != 0) {
-            bgPaint.shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                theme.background, theme.bgEnd, Shader.TileMode.CLAMP
-            )
+            // cached: a fresh LinearGradient was allocated on every frame
+            // (every keypress animation) for gradient themes
+            val sig = "${theme.background}|${theme.bgEnd}|$height"
+            if (sig != gradShaderSig) {
+                gradShaderSig = sig
+                gradShader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    theme.background, theme.bgEnd, Shader.TileMode.CLAMP
+                )
+            }
+            bgPaint.shader = gradShader
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         } else {
             canvas.drawColor(theme.background)

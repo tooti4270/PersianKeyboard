@@ -119,9 +119,7 @@ class ChipView(context: Context, private val theme: KbTheme) : View(context) {
         paint.color = theme.text
         paint.textSize = dp(14f)
         paint.textAlign = Paint.Align.RIGHT
-        var t = "📋 چسباندن: " + text.replace("\n", " ")
-        val maxW = width - dp(70f)
-        while (t.length > 1 && paint.measureText(t) > maxW) t = t.dropLast(1)
+        val t = ellipsizeToWidth("📋 چسباندن: " + text.replace("\n", " "), paint, width - dp(70f))
         canvas.drawText(t, width - dp(44f), height / 2f + dp(5f), paint)
         paint.textAlign = Paint.Align.CENTER
         paint.color = theme.hint
@@ -321,6 +319,19 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         (mode == PanelMode.EMOJI || mode == PanelMode.CLIPBOARD) &&
             y >= height - bottomBarH &&
             x >= width / 2f - dp(90f) && x <= width / 2f + dp(90f)
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        // a hold in progress must never outlive the view: deleteRepeat only
+        // stops on touch events, and a detached view receives none — without
+        // this, dismissing the keyboard mid-hold could keep deleting the
+        // editor's text forever (audit finding)
+        deleteHeld = false
+        handler.removeCallbacks(deleteRepeat)
+        handler.removeCallbacks(flingRunnable)
+        handler.removeCallbacks(longPress)
+        handler.removeCallbacks(toneRunnable)
+    }
     var onEmoji: ((String) -> Unit)? = null
     var onClipItem: ((String) -> Unit)? = null
     var onClearHistory: (() -> Unit)? = null
@@ -374,6 +385,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     // favorites (⭐) tab + compact grid — flagship emoji panel extras
     var showFavoritesTab: Boolean = false
     var emojiFavorites: List<String> = emptyList()
+
+    // set view of emojiFavorites for per-frame membership checks
+    private var favSetSource: List<String>? = null
+    private var favSetCache: Set<String> = emptySet()
     var onFavoriteToggle: ((String) -> Unit)? = null
     var compactGrid: Boolean = false
 
@@ -861,13 +876,20 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         canvas.save()
         canvas.clipRect(0f, top, width.toFloat(), top + viewH)
         canvas.translate(0f, top - emojiScrollY)
+        // only the visible rows are drawn: iterating the whole category on
+        // every frame (hundreds of drawText calls per fling frame) dropped
+        // frames while scrolling (audit finding)
+        val firstRow = (emojiScrollY / cellH).toInt().coerceAtLeast(0)
+        val lastRow = ((emojiScrollY + viewH) / cellH).toInt() + 1
         if (isKaomojiTab) {
             val cols = 2
             val cellW = width / cols.toFloat()
             paint.textAlign = Paint.Align.CENTER
             paint.color = theme.text
             paint.textSize = dp(17f)
-            for (idx in EmojiData.KAOMOJI.indices) {
+            val from = firstRow * cols
+            val to = minOf(EmojiData.KAOMOJI.size, (lastRow + 1) * cols)
+            for (idx in from until to) {
                 val r = idx / cols
                 val c = idx % cols
                 val cx = cellW * c + cellW / 2f
@@ -882,7 +904,15 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             paint.color = theme.text
             val emojiSize = if (compactGrid) dp(24f) else dp(29f)
             paint.textSize = emojiSize
-            for (idx in emojis.indices) {
+            // favorites membership as a set, rebuilt only when the list
+            // instance changes (was a linear scan per emoji per frame)
+            if (emojiFavorites !== favSetSource) {
+                favSetSource = emojiFavorites
+                favSetCache = emojiFavorites.toHashSet()
+            }
+            val from = firstRow * cols
+            val to = minOf(emojis.size, (lastRow + 1) * cols)
+            for (idx in from until to) {
                 val r = idx / cols
                 val c = idx % cols
                 val cx = cellW * c + cellW / 2f
@@ -890,7 +920,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val baseline = cy - (paint.descent() + paint.ascent()) / 2f
                 canvas.drawText(emojis[idx], cx, baseline, paint)
                 // a tiny star marks his favorites in every tab
-                if (showFavoritesTab && emojis[idx] in emojiFavorites) {
+                if (showFavoritesTab && emojis[idx] in favSetCache) {
                     paint.textSize = dp(9f)
                     canvas.drawText("⭐", cx + cellW / 2f - dp(8f), cy - cellH / 2f + dp(11f), paint)
                     paint.textSize = emojiSize
@@ -1081,19 +1111,18 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                         }
                     } else {
                         val prefix = if (row.pinned) "📌 " else ""
-                        val maxW = width - dp(36f)
-                        var text = prefix + row.text.replace("\n", " ")
-                        while (text.length > 1 && paint.measureText(text) > maxW) {
-                            text = text.dropLast(1)
-                        }
-                        if (text.length < prefix.length + row.text.length) text += "…"
+                        val full = prefix + row.text.replace("\n", " ")
+                        val text = ellipsizeToWidth(full, paint, width - dp(36f))
                         canvas.drawText(text, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
                     }
                     paint.textAlign = Paint.Align.LEFT
                 }
             }
         }
-        drawPager(canvas, headerH + clipRowH * clipRowsPerPage, clipPage, clipPageCount())
+        // page count from the rows already built above — clipPageCount()
+        // would rebuild the whole list a second time per draw
+        val pages = maxOf(1, (rows.size + clipRowsPerPage - 1) / clipRowsPerPage)
+        drawPager(canvas, headerH + clipRowH * clipRowsPerPage, clipPage, pages)
     }
 
     /** Word-wrapped full text of a clipboard item (long-press → مشاهده). */
@@ -1113,7 +1142,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             lines++
             line = ""
         }
-        for (w in text.split(Regex("\\s+"))) {
+        for (w in text.split(WHITESPACE_SPLIT)) {
             if (w.isEmpty()) continue
             val cand = if (line.isEmpty()) w else "$line $w"
             if (paint.measureText(cand) > maxW && line.isNotEmpty()) {
@@ -1819,7 +1848,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 if (idx in editButtons.indices) onEditAction?.invoke(idx)
             }
             PanelMode.DASHBOARD -> {
-                val pagerTop = headerH + dp(288f)
+                // must match where drawDashboard actually draws the pager —
+                // the fixed 288dp constant predated the content-driven panel
+                // height and left a dead strip at the pager's top
+                val pagerTop = headerH + dashContentH(dashPage)
                 if (y >= pagerTop) {
                     if (x < width / 3f) {
                         if (dashPage > 0) { dashPage--; onDashPageChanged?.invoke(dashPage); invalidate() }
@@ -1848,4 +1880,22 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         super.performClick()
         return true
     }
+}
+
+private val WHITESPACE_SPLIT = Regex("\\s+")
+
+/**
+ * Longest prefix of [text] that fits [maxW] under [paint], with "…" when
+ * anything was cut. Binary search — the old char-by-char dropLast loop
+ * was O(n²) measure/copy work inside onDraw on long clipboard items.
+ */
+private fun ellipsizeToWidth(text: String, paint: Paint, maxW: Float): String {
+    if (text.length <= 1 || paint.measureText(text) <= maxW) return text
+    var lo = 0
+    var hi = text.length
+    while (lo < hi) {
+        val mid = (lo + hi + 1) / 2
+        if (paint.measureText(text.substring(0, mid) + "…") <= maxW) lo = mid else hi = mid - 1
+    }
+    return text.substring(0, lo) + "…"
 }

@@ -58,33 +58,44 @@ object KeySounds {
         val pack = contextPack(context)
         if (pool != null && loadedPack == pack) return
         try {
-            pool?.release()
+            // build the new pool fully BEFORE touching the live one: the old
+            // order released the working pool first, so a mid-load failure
+            // left sounds silently dead (or retried the whole load per press)
             val sp = newPool()
-            genericIds.clear()
-            spaceId = -1; backId = -1; enterId = -1; releaseId = -1
             val am = context.assets
             fun load(name: String): Int = try {
                 am.openFd("sounds/$pack/$name").use { sp.load(it, 1) }
             } catch (e: Exception) {
                 -1
             }
+            val newGeneric = mutableListOf<Int>()
             for (i in 0..4) {
                 val id = load("g$i.mp3")
-                if (id > 0) genericIds += id
+                if (id > 0) newGeneric += id
             }
-            spaceId = load("space.mp3")
-            backId = load("back.mp3")
-            enterId = load("enter.mp3")
-            releaseId = load("rel.mp3")
+            val newSpace = load("space.mp3")
+            val newBack = load("back.mp3")
+            val newEnter = load("enter.mp3")
+            val newRelease = load("rel.mp3")
+            val old = pool
             pool = sp
+            genericIds.clear()
+            genericIds += newGeneric
+            spaceId = newSpace; backId = newBack; enterId = newEnter; releaseId = newRelease
             loadedPack = pack
+            old?.release()
         } catch (e: Exception) {
-            // sounds are decorative; never crash the keyboard over them
+            // sounds are decorative; never crash the keyboard over them —
+            // and whatever pool was live before stays live
         }
     }
 
+    // one shared Prefs instance: constructing one per keystroke was churn
+    private var prefsRef: Prefs? = null
+
     private fun contextPack(context: Context): String {
-        val id = Prefs(context).keySoundPack
+        val p = prefsRef ?: Prefs(context.applicationContext).also { prefsRef = it }
+        val id = p.keySoundPack
         return if (isPack(id)) id else "mxblue"
     }
 

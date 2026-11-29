@@ -1102,10 +1102,16 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         null
     }
 
+    private var tenorGen = 0
+
     private fun fetchTenor(endpoint: String, query: String?) {
         val pv = panelView ?: return
         pv.gifMessage = "… در حال بارگذاری"
         pv.gifThumbs = emptyList()
+        // generation guard (same pattern as fetchTranslate): without it,
+        // two overlapping searches race and the slower, older one can land
+        // last and show its results under the newer query
+        val gen = ++tenorGen
         Thread {
             val key = java.net.URLEncoder.encode(prefs.gifKey.trim(), "UTF-8")
             val url = if (query == null) {
@@ -1139,6 +1145,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 }
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (gen != tenorGen) return@post
                 gifResults = results
                 // only latch on success: one failed load used to brick the
                 // tab with «چیزی پیدا نشد» until the service restarted
@@ -1168,6 +1175,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 java.net.URL(full).openStream().use { input ->
                     f.outputStream().use { out -> input.copyTo(out) }
                 }
+                // sent GIFs used to accumulate in the cache forever;
+                // keep only the newest few
+                dir.listFiles()
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(10)
+                    ?.forEach { it.delete() }
                 f
             } catch (e: Exception) {
                 null
@@ -1415,24 +1428,59 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
      * it once). The copy is downscaled — the panel shows a thumbnail and
      * pasting sends this file.
      */
+    private var clipImageBusy = false
+    private var lastClipImageUri: String? = null
+    private var lastClipImageEntry: String? = null
+
     private fun captureClipImage(cm: ClipboardManager): Boolean {
         if (!prefs.clipImages) return false
-        return try {
+        val uri = try {
             val clip = cm.primaryClip ?: return false
             if (clip.itemCount == 0) return false
-            val uri = clip.getItemAt(0)?.uri ?: return false
-            val mime = contentResolver.getType(uri) ?: return false
-            if (!mime.startsWith("image/")) return false
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return false
-            if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return false
+            clip.getItemAt(0)?.uri ?: return false
+        } catch (e: Exception) {
+            return false
+        }
+        val uriStr = uri.toString()
+        // the same image is still on the clipboard (the common case on
+        // every keyboard open): it is already filed — just keep it at the
+        // front of the history instead of re-reading its megabytes
+        val known = lastClipImageEntry
+        if (uriStr == lastClipImageUri && known != null) {
+            val history = prefs.clipHistory
+            if (history.firstOrNull() != known) {
+                prefs.clipHistory =
+                    (listOf(known) + history.filter { it != known }).take(50)
+            }
+            return true
+        }
+        val mime = try {
+            contentResolver.getType(uri)
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        if (!mime.startsWith("image/")) return false
+        if (clipImageBusy) return true
+        clipImageBusy = true
+        // the byte read + hash + decode + file write used to run on the
+        // main thread on EVERY keyboard open while an image sat on the
+        // clipboard — a visible hitch (audit finding); now it is async
+        Thread { storeClipImage(uri, uriStr) }.start()
+        return true
+    }
+
+    /** Background half of captureClipImage: read, hash, downscale, file. */
+    private fun storeClipImage(uri: android.net.Uri, uriStr: String) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            if (bytes.isEmpty() || bytes.size > 12 * 1024 * 1024) return
             val name = java.security.MessageDigest.getInstance("MD5")
                 .digest(bytes).joinToString("") { "%02x".format(it) } + ".jpg"
             val dir = java.io.File(filesDir, "clips").apply { mkdirs() }
             val file = java.io.File(dir, name)
             if (!file.exists()) {
                 val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    ?: return false
+                    ?: return
                 val scale = minOf(1f, 1024f / maxOf(bmp.width, bmp.height))
                 val out = if (scale < 1f) {
                     android.graphics.Bitmap.createScaledBitmap(
@@ -1455,9 +1503,13 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     (listOf(entry) + history.filter { it != entry }).take(50)
             }
             pruneClipImages()
-            true
+            lastClipImageUri = uriStr
+            lastClipImageEntry = entry
+            panelView?.post { panelView?.invalidate() }
         } catch (e: Exception) {
-            false
+            // clipboard images are a bonus; never disturb typing
+        } finally {
+            clipImageBusy = false
         }
     }
 
