@@ -178,7 +178,10 @@ object Layouts {
                         if (fa) "الف" else "ABC",
                         type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true,
                     ),
-                    Key(if (fa) "فارسی" else "English", type = KeyType.SPACE, weight = 4.4f),
+                    // the separator key, in the same spot the comma holds on
+                    // the letters page (Ali: numbers need their separator too)
+                    k(if (fa) "،" else ","),
+                    Key(if (fa) "فارسی" else "English", type = KeyType.SPACE, weight = 3.6f),
                     Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
                 )
             ),
