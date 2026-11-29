@@ -207,6 +207,55 @@ class StripView(context: Context, private val theme: KbTheme) : View(context) {
     }
 }
 
+/**
+ * Always-visible strip of the user's most-used emojis directly above the
+ * keys (flagship-style, Ali's KBoard reference): one tap inserts. The item
+ * order is frozen while the keyboard is up — the service only refreshes it
+ * when the keyboard opens, so an emoji never moves under the user's finger.
+ */
+class EmojiStripView(context: Context, private val theme: KbTheme) : View(context) {
+
+    var items: List<String> = emptyList()
+        set(v) { field = v; invalidate() }
+    var onItem: ((String) -> Unit)? = null
+
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(42f).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(theme.background)
+        if (items.isEmpty() || width == 0) return
+        val shown = items.take(10)
+        val cellW = width / shown.size.toFloat()
+        paint.textSize = dp(22f)
+        val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2f
+        shown.forEachIndexed { i, e ->
+            canvas.drawText(e, cellW * i + cellW / 2f, baseline, paint)
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_UP && items.isNotEmpty()) {
+            val shown = items.take(10)
+            val cellW = width / shown.size.toFloat()
+            val i = (e.x / cellW).toInt().coerceIn(0, shown.size - 1)
+            onItem?.invoke(shown[i])
+            performClick()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+}
+
 /** Action ids reported by the dashboard panel. */
 object DashIds {
     const val CLIP = 1
@@ -223,6 +272,8 @@ object DashIds {
     const val VIBRATION = 14
     const val SOUND = 15
     const val DOUBLE_TAP = 16
+    const val COPY = 17
+    const val PASTE = 18
 }
 
 data class DashTile(val icon: String, val label: String, val id: Int)
@@ -541,7 +592,8 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             PanelMode.CLIPBOARD -> headerH + clipRowH * clipRowsPerPage + pagerH + bottomBarH
             PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
             PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
-            PanelMode.DASHBOARD -> headerH + dp(288f) + pagerH + bottomBarH
+            PanelMode.DASHBOARD -> headerH +
+                maxOf(dashContentH(0), dashContentH(1), dp(288f)) + pagerH + bottomBarH
             PanelMode.TRANSLATE -> headerH + dp(224f) + bottomBarH
         }
         var w = MeasureSpec.getSize(widthMeasureSpec)
@@ -1123,9 +1175,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         data class Button(val label: String, val id: Int) : DashBlock()
     }
 
-    private fun dashBlocks(): List<DashBlock> {
+    private fun dashBlocks(): List<DashBlock> = dashBlocks(dashPage)
+
+    private fun dashBlocks(page: Int): List<DashBlock> {
         val m = dashModel ?: return emptyList()
-        return if (dashPage == 0) {
+        return if (page == 0) {
             listOf(
                 DashBlock.Label("ابزارها"),
                 DashBlock.Tiles(m.tools),
@@ -1147,12 +1201,16 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private fun dashBlockH(b: DashBlock): Float = when (b) {
         is DashBlock.Label -> dp(30f)
-        is DashBlock.Tiles -> dp(68f)
+        // KBoard-style: a grid of big pills, 4 per row, label under each pill
+        is DashBlock.Tiles -> ((b.items.size + 3) / 4).coerceAtLeast(1) * dp(96f)
         DashBlock.Swatches -> dp(104f)
         DashBlock.Stepper -> dp(52f)
         is DashBlock.Pills -> dp(52f)
         is DashBlock.Button -> dp(56f)
     }
+
+    private fun dashContentH(page: Int): Float =
+        dashBlocks(page).sumOf { dashBlockH(it).toDouble() }.toFloat()
 
     private fun drawDashboard(canvas: Canvas) {
         drawHeaderBackTitle(canvas, "داشبورد")
@@ -1169,19 +1227,27 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     paint.textAlign = Paint.Align.LEFT
                 }
                 is DashBlock.Tiles -> {
-                    val n = block.items.size.coerceAtLeast(1)
-                    val tw = width / n.toFloat()
+                    // KBoard-style dashboard (Ali's reference): big rounded
+                    // pills in a 4-wide grid, icon inside the pill, label under it
+                    val cols = 4
+                    val cellW = width / cols.toFloat()
+                    val rowH = dp(96f)
                     paint.textAlign = Paint.Align.CENTER
                     block.items.forEachIndexed { i, tile ->
+                        val r = i / cols
+                        val c = i % cols
+                        val cx = cellW * c + cellW / 2f
+                        val top = y + rowH * r
                         paint.color = theme.key
-                        rect.set(tw * i + dp(5f), y + dp(4f), tw * (i + 1) - dp(5f), y + h - dp(4f))
-                        canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+                        rect.set(cellW * c + dp(6f), top + dp(6f), cellW * (c + 1) - dp(6f), top + dp(68f))
+                        canvas.drawRoundRect(rect, dp(31f), dp(31f), paint)
                         paint.color = theme.text
-                        paint.textSize = dp(22f)
-                        canvas.drawText(tile.icon, tw * i + tw / 2f, y + dp(34f), paint)
-                        paint.textSize = dp(10.5f)
+                        paint.textSize = dp(25f)
+                        val fm = paint.fontMetrics
+                        canvas.drawText(tile.icon, cx, top + dp(37f) - (fm.ascent + fm.descent) / 2, paint)
+                        paint.textSize = dp(11.5f)
                         paint.color = theme.hint
-                        canvas.drawText(tile.label, tw * i + tw / 2f, y + h - dp(9f), paint)
+                        canvas.drawText(tile.label, cx, top + dp(88f), paint)
                     }
                     paint.textAlign = Paint.Align.LEFT
                 }
@@ -1261,7 +1327,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             }
             y += h
         }
-        drawPager(canvas, headerH + dp(288f), dashPage, dashPageCount())
+        drawPager(canvas, headerH + dashContentH(dashPage), dashPage, dashPageCount())
     }
 
     // ------------------------------------------------------------- edit & calc panels
@@ -1630,9 +1696,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             if (y >= top && y < top + h) {
                 when (block) {
                     is DashBlock.Tiles -> {
-                        val n = block.items.size.coerceAtLeast(1)
-                        val i = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
-                        block.items.getOrNull(i)?.let { onDashEntry?.invoke(it.id) }
+                        val cols = 4
+                        val cellW = width / cols.toFloat()
+                        val c = (x / cellW).toInt().coerceIn(0, cols - 1)
+                        val r = ((y - top) / dp(96f)).toInt().coerceAtLeast(0)
+                        block.items.getOrNull(r * cols + c)?.let { onDashEntry?.invoke(it.id) }
                     }
                     DashBlock.Swatches -> {
                         val cols = 7

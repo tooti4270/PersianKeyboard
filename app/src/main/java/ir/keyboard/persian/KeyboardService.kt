@@ -42,6 +42,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     private var lang = Lang.FA
     private var symbols = false
     private var numbers = false
+    private var symbols2 = false
+    private var emojiStripView: EmojiStripView? = null
     private var shift = ShiftState.OFF
 
     // double-tap on a paired letter types its alt (e.g. ص ص -> ض)
@@ -147,6 +149,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         chipView = chip
 
+        // flagship emoji quick strip directly above the keys (Ali): his
+        // most-used emojis, one tap to insert; order frozen while typing
+        val emojiStrip = EmojiStripView(this, theme)
+        emojiStrip.onItem = { e ->
+            currentInputConnection?.commitText(e, 1)
+            resetTap()
+            if (!prefs.incognito && !sessionPrivate) {
+                prefs.emojiRecents = (listOf(e) + prefs.emojiRecents.filter { it != e }).take(40)
+                panelView?.emojiRecents = prefs.emojiRecents
+                bumpEmojiCount(e)
+            }
+        }
+        emojiStripView = emojiStrip
+
         val spacer = View(this)
         spacer.visibility = View.GONE
         bottomSpacer = spacer
@@ -156,6 +172,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         root.addView(strip)
         root.addView(chip)
         root.addView(tb)
+        root.addView(emojiStrip)
         root.addView(kb)
         root.addView(spacer)
         rootView = root
@@ -249,10 +266,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         super.onStartInputView(info, restarting)
         symbols = false
         numbers = false
+        symbols2 = false
         shift = ShiftState.OFF
         resetTap()
         exitSearch()
         captureClip()
+        updateEmojiStrip()
         // clipboard suggestion chip (only for a clip not suggested/dismissed before)
         val chip = chipView
         if (chip != null) {
@@ -315,7 +334,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             }
         }
         keyboardView?.setState(
-            rows = Layouts.get(lang, symbols, numbers),
+            rows = Layouts.get(lang, symbols, numbers, symbols2),
             theme = currentTheme(),
             lang = lang,
             symbols = symbols,
@@ -437,6 +456,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         if (prefs.editPanel) tools += DashTile("✎", "ویرایش", DashIds.EDIT)
         if (prefs.calculator) tools += DashTile("🧮", "ماشین‌حساب", DashIds.CALC)
         if (prefs.voiceInput) tools += DashTile("🎤", "صوتی", DashIds.VOICE)
+        // KBoard-style quick actions filling the tile grid (Ali's reference)
+        tools += DashTile("⎘", "کپی", DashIds.COPY)
+        tools += DashTile("📥", "چسباندن", DashIds.PASTE)
+        tools += DashTile("⚙", "تنظیمات", DashIds.SETTINGS)
         pv.dashModel = DashModel(
             tools = tools,
             themeIds = run {
@@ -478,6 +501,14 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             DashIds.EDIT -> showPanel(PanelMode.EDIT)
             DashIds.CALC -> showPanel(PanelMode.CALC)
             DashIds.VOICE -> startVoiceInput()
+            DashIds.COPY -> {
+                currentInputConnection?.performContextMenuAction(android.R.id.copy)
+                showKeyboard()
+            }
+            DashIds.PASTE -> {
+                currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                showKeyboard()
+            }
             DashIds.INCOGNITO -> {
                 prefs.incognito = !prefs.incognito
                 buildDashboard(pv)
@@ -1316,6 +1347,23 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         panelView?.emojiCounts = map
     }
 
+    /**
+     * The quick strip's emojis: most-used first (ties keep recents order, the
+     * same rule as the flagship Recents tab). Refreshed only when the keyboard
+     * opens, so the strip never reshuffles under the user's finger mid-typing.
+     */
+    private fun topEmojis(): List<String> {
+        val counts = emojiCounts()
+        val base = prefs.emojiRecents.ifEmpty {
+            listOf("❤️", "🙏", "😂", "👍", "🌹", "😊", "🔥", "✨", "💔", "🤣")
+        }
+        return base.sortedByDescending { counts[it] ?: 0 }.take(10)
+    }
+
+    private fun updateEmojiStrip() {
+        emojiStripView?.items = topEmojis()
+    }
+
     // ------------------------------------------------------------ clipboard
 
     private fun currentClipText(): String? = try {
@@ -1581,6 +1629,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     prefs.lang = lang
                     symbols = false
                     numbers = false
+                    symbols2 = false
                     shift = ShiftState.OFF
                     resetTap()
                     refresh()
@@ -1692,7 +1741,15 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 } else {
                     symbols = !symbols
                 }
+                symbols2 = false
                 shift = ShiftState.OFF
+                refresh()
+            }
+
+            KeyType.SYMBOLS2 -> {
+                // the =\ key: flip between the two symbol sub-pages
+                resetTap()
+                symbols2 = !symbols2
                 refresh()
             }
 
@@ -1700,6 +1757,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 resetTap()
                 numbers = true
                 symbols = false
+                symbols2 = false
                 shift = ShiftState.OFF
                 refresh()
             }
@@ -1710,6 +1768,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                 prefs.lang = lang
                 symbols = false
                 numbers = false
+                symbols2 = false
                 shift = ShiftState.OFF
                 refresh()
             }

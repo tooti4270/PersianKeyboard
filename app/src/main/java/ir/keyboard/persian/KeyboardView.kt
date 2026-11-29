@@ -206,6 +206,10 @@ class KeyboardView(context: Context) : View(context) {
     private var longPressed = false
     private var spaceLongFired = false
 
+    // ---- chooser popup (e.g. the diacritics on the comma key) ----
+    private var popupItems: List<String>? = null
+    private val popupCells = mutableListOf<Pair<RectF, String>>()
+
     private fun altPreviewActive(): Boolean {
         val box = activeBox ?: return false
         // in shifted Persian the alt is already what a tap types, so no separate preview
@@ -233,6 +237,17 @@ class KeyboardView(context: Context) : View(context) {
                 return@Runnable
             }
             else -> Unit
+        }
+        val popup = box.key.popup
+        if (popup != null) {
+            // a chooser popup (diacritics): opens now, the user taps a cell
+            consumed = true
+            popupItems = popup
+            previewBox = null
+            buzz(35)
+            haptic()
+            invalidate()
+            return@Runnable
         }
         if (altPreviewActive()) {
             // show the alt character in the preview bubble; it is typed on release
@@ -373,6 +388,38 @@ class KeyboardView(context: Context) : View(context) {
         }
         for (box in boxes) drawKey(canvas, box)
         drawPreview(canvas)
+        drawPopup(canvas)
+    }
+
+    /** Floating chooser card (diacritics): a centered grid above the keys; tap a cell to insert it. */
+    private fun drawPopup(canvas: Canvas) {
+        val items = popupItems ?: return
+        popupCells.clear()
+        val cols = 4
+        val cell = dp(58f)
+        val padP = dp(10f)
+        val rowsN = (items.size + cols - 1) / cols
+        val wP = cols * cell + padP * 2
+        val hP = rowsN * cell + padP * 2
+        val left = (width - wP) / 2f
+        val top = dp(8f)
+        tmpRect.set(left, top + shadowDy, left + wP, top + hP + shadowDy)
+        keyPaint.color = theme.shadow
+        canvas.drawRoundRect(tmpRect, dp(18f), dp(18f), keyPaint)
+        tmpRect.set(left, top, left + wP, top + hP)
+        keyPaint.color = theme.fnKey
+        canvas.drawRoundRect(tmpRect, dp(18f), dp(18f), keyPaint)
+        textPaint.typeface = labelTypeface
+        textPaint.color = theme.text
+        textPaint.textSize = sp(23f)
+        val fm = textPaint.fontMetrics
+        items.forEachIndexed { i, s ->
+            val cx = left + padP + (i % cols) * cell + cell / 2f
+            val cy = top + padP + (i / cols) * cell + cell / 2f
+            popupCells += RectF(cx - cell / 2f, cy - cell / 2f, cx + cell / 2f, cy + cell / 2f) to s
+            val baseline = cy - (fm.ascent + fm.descent) / 2
+            canvas.drawText(s, cx, baseline, textPaint)
+        }
     }
 
     /** Magnified bubble above the pressed key: the char a tap types, or the alt char while long-pressing. */
@@ -474,7 +521,7 @@ class KeyboardView(context: Context) : View(context) {
         }
 
         when (key.type) {
-            KeyType.CHAR, KeyType.SYMBOLS, KeyType.NUMBERS -> drawLabel(canvas, box)
+            KeyType.CHAR, KeyType.SYMBOLS, KeyType.NUMBERS, KeyType.SYMBOLS2 -> drawLabel(canvas, box)
             KeyType.SPACE -> drawSpace(canvas, box)
             KeyType.SHIFT -> drawIcon(canvas, r, shiftPath, filled = shiftState != ShiftState.OFF)
             KeyType.BACK -> drawIcon(canvas, r, backPath)
@@ -552,6 +599,23 @@ class KeyboardView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // chooser popup open: a tap picks a cell (or dismisses); the UP of the
+        // long-press that opened it still falls through to release() below,
+        // which is harmless because that press was consumed
+        if (popupItems != null &&
+            (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN)
+        ) {
+            val cell = popupCells.firstOrNull { it.first.contains(e.x, e.y) }
+            popupItems = null
+            popupCells.clear()
+            if (cell != null) {
+                buzz(14)
+                haptic()
+                listener?.onKey(Key(cell.second), false)
+            }
+            invalidate()
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> press(e.getPointerId(0), e.x, e.y)
 

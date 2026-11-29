@@ -1,6 +1,6 @@
 package ir.keyboard.persian
 
-enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS }
+enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS, SYMBOLS2 }
 
 enum class KeySize { NORMAL, NUMBER, SMALL }
 
@@ -11,6 +11,8 @@ data class Key(
     val weight: Float = 1f,
     val size: KeySize = KeySize.NORMAL,
     val fn: Boolean = type == KeyType.SHIFT || type == KeyType.BACK,
+    /** When set, long-pressing this key opens a chooser popup with these strings instead of typing [alt]. */
+    val popup: List<String>? = null,
 )
 
 /** [inset] is a fraction of the keyboard width added on each side (e.g. the "asdf" row). */
@@ -35,11 +37,18 @@ object Layouts {
 
     private fun back() = Key("", type = KeyType.BACK, weight = 1.45f)
 
+    /** Arabic/Persian diacritics (حرکات) offered by long-pressing the comma key. */
+    val HARAKAT: List<String> = listOf(
+        "ً", "ُ", "ٌ", "ٍ", "َ", "ِ", "ّ", "ْ",
+        "ء", "ـ", "ٰ", "ٔ",
+    )
+
     private fun bottom(
         symbolsLabel: String,
         comma: String,
         spaceLabel: String,
         numbersKey: Boolean = true,
+        commaPopup: List<String>? = null,
     ) = Row(
         listOfNotNull(
             Key(symbolsLabel, type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true),
@@ -50,7 +59,7 @@ object Layouts {
             } else {
                 null
             },
-            k(comma),
+            Key(comma, popup = commaPopup),
             // no separate language key (Ali asked to remove it):
             // long-pressing the space bar switches language instead
             Key(spaceLabel, type = KeyType.SPACE, weight = if (numbersKey) 3.6f else 4.6f),
@@ -80,7 +89,7 @@ object Layouts {
                 k("و", "ؤ"), k("ک"), k("گ", "ٕ"), back(),
             )
         ),
-        bottom("!#1", "،", "فارسی"),
+        bottom("!#1", "،", "فارسی", commaPopup = HARAKAT),
     )
 
     val english: List<Row> = listOf(
@@ -109,31 +118,72 @@ object Layouts {
         bottom("!#1", ",", "English"),
     )
 
-    fun symbols(lang: Lang): List<Row> {
+    private fun symSwitch(label: String) =
+        Key(label, type = KeyType.SYMBOLS2, weight = 1.3f, size = KeySize.SMALL, fn = true)
+
+    /**
+     * Two symbol sub-pages, flagship-style (Ali, from the KBoard reference):
+     * the =\< key on page 1 opens page 2 with the advanced symbols, =\> returns.
+     */
+    fun symbols(lang: Lang, page2: Boolean = false): List<Row> {
         val fa = lang == Lang.FA
-        return listOf(
-            digits("1234567890"),
-            Row(chars("@#\$_&-+()/")),
-            Row(chars("*\"':;!~=%")),
-            Row(chars(if (fa) "`|<>[]{}؟" else "`|<>[]{}?") + back()),
-            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English", numbersKey = false),
+        val bottomRow = bottom(
+            if (fa) "الف" else "ABC", if (fa) "،" else ",",
+            if (fa) "فارسی" else "English", numbersKey = false,
         )
+        return if (!page2) {
+            listOf(
+                digits("1234567890"),
+                Row(chars("@#\$_&-+()/")),
+                Row(chars("*\"':;!~=%")),
+                Row(listOf(symSwitch("=\\<")) + chars(if (fa) "`|<>{}؟" else "`|<>{}?") + back()),
+                bottomRow,
+            )
+        } else {
+            listOf(
+                digits("1234567890"),
+                Row(chars("~`|•√π÷×¶∆")),
+                Row(chars("£€\$¢^°=[]")),
+                Row(listOf(symSwitch("=\\>")) + chars("\\©®™%§") + back()),
+                bottomRow,
+            )
+        }
     }
 
-    /** The 123 page: ENGLISH digits in both languages (Ali's request). */
+    /**
+     * The 123 page as a flagship PHONE-DIALER pad (Ali): big English digits
+     * in a 3-wide grid, a strip of extra symbols on top, the dot beside the
+     * zero, and delete on the same row.
+     */
     fun numbers(lang: Lang): List<Row> {
         val fa = lang == Lang.FA
         return listOf(
-            digits("1234567890"),
-            Row(chars("-/:;()\$&@\"")),
-            Row(chars(".,?!'") + back()),
-            bottom(if (fa) "الف" else "ABC", if (fa) "،" else ",", if (fa) "فارسی" else "English", numbersKey = false),
+            Row(chars("-/:;()\$&@\""), short = true),
+            Row(chars("123")),
+            Row(chars("456")),
+            Row(chars("789")),
+            Row(listOf(k("."), k("0"), back())),
+            Row(
+                listOf(
+                    Key(
+                        if (fa) "الف" else "ABC",
+                        type = KeyType.SYMBOLS, weight = 1.35f, size = KeySize.SMALL, fn = true,
+                    ),
+                    Key(if (fa) "فارسی" else "English", type = KeyType.SPACE, weight = 4.4f),
+                    Key("", type = KeyType.ENTER, weight = 1.5f, fn = true),
+                )
+            ),
         )
     }
 
-    fun get(lang: Lang, symbols: Boolean, numbers: Boolean = false): List<Row> = when {
+    fun get(
+        lang: Lang,
+        symbols: Boolean,
+        numbers: Boolean = false,
+        symbols2: Boolean = false,
+    ): List<Row> = when {
         numbers -> numbers(lang)
-        symbols -> symbols(lang)
+        symbols -> symbols(lang, symbols2)
         lang == Lang.FA -> persian
         else -> english
     }
