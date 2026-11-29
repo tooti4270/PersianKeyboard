@@ -289,7 +289,6 @@ data class DashModel(
 )
 
 private sealed class ClipRow {
-    data class Label(val text: String) : ClipRow()
     data class Item(val text: String, val pinned: Boolean) : ClipRow()
 }
 
@@ -329,6 +328,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         deleteHeld = false
         handler.removeCallbacks(deleteRepeat)
         handler.removeCallbacks(flingRunnable)
+        handler.removeCallbacks(clipFlingRunnable)
         handler.removeCallbacks(longPress)
         handler.removeCallbacks(toneRunnable)
     }
@@ -522,7 +522,28 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     private var tab = 0 // 0 = recents, 1.. = EmojiData.CATEGORIES
     private var page = 0
-    private var clipPage = 0
+
+    // clipboard tabs + smooth scrolling (replaced the old paged list)
+    private var clipTab = 0 // 0 = history (main page), 1 = saved (pinned)
+    private var clipScrollY = 0f
+    private var clipFlingVel = 0f
+    private val clipFlingRunnable = object : Runnable {
+        override fun run() {
+            clipScrollY = (clipScrollY + clipFlingVel * 0.016f).coerceIn(0f, maxClipScroll())
+            clipFlingVel *= 0.94f
+            invalidate()
+            if (kotlin.math.abs(clipFlingVel) > 40f &&
+                clipScrollY > 0f && clipScrollY < maxClipScroll()
+            ) {
+                handler.postDelayed(this, 16)
+            }
+        }
+    }
+
+    private fun stopClipFling() {
+        handler.removeCallbacks(clipFlingRunnable)
+        clipFlingVel = 0f
+    }
 
     // clipboard action mode (after long-press on an item)
     private var actionItem: String? = null
@@ -565,9 +586,11 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private val tabsH get() = dp(46f)
     private val cellH get() = if (compactGrid) dp(44f) else dp(50f)
     private val gridCols get() = if (compactGrid) 10 else 8
-    private val clipRowH get() = dp(48f)
+    private val clipTabsH get() = dp(46f)
+    private val clipCardH get() = dp(62f)
+    private val clipGap get() = dp(8f)
+    private val clipListH get() = dp(300f)
     private val bottomBarH get() = dp(48f)
-    private val clipRowsPerPage = 6
 
     fun showMode(m: PanelMode) {
         mode = m
@@ -581,7 +604,9 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         }
         if (tab > maxTab) tab = 0
         page = 0
-        clipPage = 0
+        clipTab = 0
+        clipScrollY = 0f
+        stopClipFling()
         actionItem = null
         previewItem = null
         recentActionBase = null
@@ -596,15 +621,14 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     fun refreshData() {
         val pc = pageCount()
         if (page >= pc) page = (pc - 1).coerceAtLeast(0)
-        val cc = clipPageCount()
-        if (clipPage >= cc) clipPage = (cc - 1).coerceAtLeast(0)
+        clipScrollY = clipScrollY.coerceIn(0f, maxClipScroll())
         invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = when (mode) {
             PanelMode.EMOJI -> headerH + cellH * 5 + bottomBarH
-            PanelMode.CLIPBOARD -> headerH + clipRowH * clipRowsPerPage + pagerH + bottomBarH
+            PanelMode.CLIPBOARD -> headerH + clipTabsH + clipListH + bottomBarH
             PanelMode.EDIT -> headerH + ((editButtons.size + 2) / 3) * dp(58f) + dp(10f) + bottomBarH
             PanelMode.CALC -> headerH + dp(54f) + dp(54f) * 5 + bottomBarH
             PanelMode.DASHBOARD -> headerH +
@@ -646,23 +670,46 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     // ------------------------------------------------------------- clipboard data
 
-    private fun clipRows(): List<ClipRow> {
-        val rows = mutableListOf<ClipRow>()
-        if (clipPinned.isNotEmpty()) {
-            rows += ClipRow.Label("📌 سنجاق‌شده")
-            clipPinned.forEach { rows += ClipRow.Item(it, true) }
-        }
-        val hist = clipItems.filter { it !in clipPinned }
-        if (hist.isNotEmpty()) {
-            rows += ClipRow.Label("تاریخچه")
-            hist.forEach { rows += ClipRow.Item(it, false) }
-        }
-        return rows
+    /** Items of the active clipboard tab: history (main page) or saved. */
+    private fun clipTabItems(): List<String> =
+        if (clipTab == 1) clipPinned else clipItems
+
+    private fun clipListViewH(): Float =
+        if (height > 0) height - headerH - clipTabsH - bottomBarH else clipListH
+
+    private fun clipContentH(): Float {
+        val n = clipTabItems().size
+        return if (n == 0) 0f else n * clipCardH + (n - 1) * clipGap
     }
 
-    private fun clipPageCount(): Int {
-        val n = clipRows().size
-        return maxOf(1, (n + clipRowsPerPage - 1) / clipRowsPerPage)
+    private fun maxClipScroll(): Float = maxOf(0f, clipContentH() - clipListViewH())
+
+    /** Splits [text] into a first line that fits [maxW] and the ellipsized rest. */
+    private fun wrapTwoLines(text: String, paint: Paint, maxW: Float): Pair<String, String?> {
+        if (paint.measureText(text) <= maxW) return text to null
+        val words = text.split(WHITESPACE_SPLIT).filter { it.isNotEmpty() }
+        var l1 = ""
+        var idx = 0
+        while (idx < words.size) {
+            val cand = if (l1.isEmpty()) words[idx] else "$l1 ${words[idx]}"
+            if (paint.measureText(cand) > maxW) break
+            l1 = cand
+            idx++
+        }
+        if (l1.isEmpty()) {
+            // one giant word: hard-cut the first line by characters
+            var lo = 0
+            var hi = text.length
+            while (lo < hi) {
+                val mid = (lo + hi + 1) / 2
+                if (paint.measureText(text.substring(0, mid)) <= maxW) lo = mid else hi = mid - 1
+            }
+            l1 = text.substring(0, lo.coerceAtLeast(1))
+            val rest = text.substring(l1.length).trim()
+            return l1 to if (rest.isEmpty()) null else ellipsizeToWidth(rest, paint, maxW)
+        }
+        val rest = words.drop(idx).joinToString(" ")
+        return l1 to if (rest.isEmpty()) null else ellipsizeToWidth(rest, paint, maxW)
     }
 
     // ------------------------------------------------------------- drawing
@@ -1055,76 +1102,154 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun drawClipboard(canvas: Canvas) {
         val acting = actionItem
         val preview = previewItem
-        if (acting != null) {
-            drawActionHeader(canvas)
-        } else if (preview != null) {
+        if (preview != null) {
             drawHeaderBackTitle(canvas, "پیش‌نمایش")
             drawClipPreview(canvas, preview)
             return
+        }
+        if (acting != null) {
+            drawActionHeader(canvas)
         } else {
             drawHeaderBackTitle(canvas, "کلیپ‌بورد")
-            paint.textAlign = Paint.Align.RIGHT
-            paint.textSize = dp(13f)
-            paint.color = theme.onBgHint
-            canvas.drawText("پاک‌کردن تاریخچه", width - dp(14f), headerH / 2f + dp(5f), paint)
-            paint.textAlign = Paint.Align.LEFT
+            if (clipTab == 0) {
+                paint.textAlign = Paint.Align.RIGHT
+                paint.textSize = dp(13f)
+                paint.color = theme.onBgHint
+                canvas.drawText("پاک‌کردن تاریخچه", width - dp(14f), headerH / 2f + dp(5f), paint)
+                paint.textAlign = Paint.Align.LEFT
+            }
         }
-        val rows = clipRows()
-        if (rows.isEmpty()) {
+        drawClipTabs(canvas)
+        val items = clipTabItems()
+        val listTop = headerH + clipTabsH
+        val listBottom = height - bottomBarH
+        if (items.isEmpty()) {
             paint.textAlign = Paint.Align.CENTER
             paint.color = theme.onBgHint
-            paint.textSize = dp(15f)
-            canvas.drawText(if (incognitoNote) "حالت ناشناس فعال است" else "چیزی کپی نشده", width / 2f, headerH + clipRowH * 3, paint)
+            val cy = (listTop + listBottom) / 2f
+            if (clipTab == 1) {
+                paint.textSize = dp(15f)
+                canvas.drawText("هنوز چیزی ذخیره نکرده‌ای", width / 2f, cy - dp(2f), paint)
+                paint.textSize = dp(12.5f)
+                canvas.drawText("روی هر مورد نگه دار و «سنجاق‌کردن» را بزن", width / 2f, cy + dp(22f), paint)
+            } else {
+                paint.textSize = dp(15f)
+                canvas.drawText(
+                    if (incognitoNote) "حالت ناشناس فعال است" else "چیزی کپی نشده",
+                    width / 2f, cy + dp(5f), paint
+                )
+            }
             paint.textAlign = Paint.Align.LEFT
             return
         }
-        val start = clipPage * clipRowsPerPage
-        for (i in 0 until clipRowsPerPage) {
-            val idx = start + i
-            if (idx >= rows.size) break
-            val top = headerH + clipRowH * i
-            when (val row = rows[idx]) {
-                is ClipRow.Label -> {
-                    paint.textAlign = Paint.Align.RIGHT
-                    paint.color = theme.onBgHint
-                    paint.textSize = dp(13f)
-                    canvas.drawText(row.text, width - dp(16f), top + clipRowH / 2f + dp(4f), paint)
-                    paint.textAlign = Paint.Align.LEFT
-                }
-                is ClipRow.Item -> {
-                    paint.color = theme.key
-                    rect.set(dp(8f), top + dp(4f), width - dp(8f), top + clipRowH - dp(4f))
-                    canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
-                    paint.color = theme.text
-                    paint.textSize = dp(15f)
-                    paint.textAlign = Paint.Align.RIGHT
-                    val imgName = clipImageName(row.text)
-                    if (imgName != null) {
-                        val label = (if (row.pinned) "📌 " else "") + "🖼 تصویر کپی‌شده"
-                        canvas.drawText(label, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
-                        val bmp = clipThumb(imgName)
-                        if (bmp != null) {
-                            val side = clipRowH - dp(14f)
-                            val left = dp(14f)
-                            val t2 = top + dp(7f)
-                            srcRect.set(0, 0, bmp.width, bmp.height)
-                            rect.set(left, t2, left + side, t2 + side)
-                            canvas.drawBitmap(bmp, srcRect, rect, paint)
-                        }
-                    } else {
-                        val prefix = if (row.pinned) "📌 " else ""
-                        val full = prefix + row.text.replace("\n", " ")
-                        val text = ellipsizeToWidth(full, paint, width - dp(36f))
-                        canvas.drawText(text, width - dp(18f), top + clipRowH / 2f + dp(5f), paint)
-                    }
-                    paint.textAlign = Paint.Align.LEFT
-                }
+        clipScrollY = clipScrollY.coerceIn(0f, maxClipScroll())
+        canvas.save()
+        canvas.clipRect(0f, listTop, width.toFloat(), listBottom)
+        val pinnedSet = clipPinned.toSet()
+        items.forEachIndexed { i, item ->
+            val top = listTop + i * (clipCardH + clipGap) - clipScrollY
+            if (top + clipCardH < listTop || top > listBottom) return@forEachIndexed
+            drawClipCard(canvas, item, top, badge = clipTab == 0 && item in pinnedSet)
+        }
+        canvas.restore()
+        val maxScroll = maxClipScroll()
+        if (maxScroll > 0f) {
+            val viewH = listBottom - listTop
+            val thumbH = maxOf(dp(28f), viewH * viewH / clipContentH())
+            val thumbY = listTop + (viewH - thumbH) * (clipScrollY / maxScroll)
+            paint.color = theme.onBgHint
+            rect.set(width - dp(5f), thumbY, width - dp(2f), thumbY + thumbH)
+            canvas.drawRoundRect(rect, dp(2f), dp(2f), paint)
+        }
+    }
+
+    /** The two clipboard tabs: تاریخچه (right, RTL first) and ذخیره‌شده‌ها. */
+    private fun drawClipTabs(canvas: Canvas) {
+        val half = width / 2f
+        paint.textSize = dp(13.5f)
+        paint.textAlign = Paint.Align.CENTER
+        for (i in 0..1) {
+            val label = if (i == 0) "تاریخچه" else "ذخیره‌شده‌ها"
+            val cx = if (i == 0) width - half / 2f else half / 2f
+            if (i == clipTab) {
+                paint.color = theme.key
+                rect.set(
+                    cx - half / 2f + dp(10f), headerH + dp(6f),
+                    cx + half / 2f - dp(10f), headerH + clipTabsH - dp(6f)
+                )
+                canvas.drawRoundRect(rect, dp(17f), dp(17f), paint)
+                paint.color = theme.text
+                paint.isFakeBoldText = true
+            } else {
+                paint.color = theme.onBgText
+                paint.isFakeBoldText = false
+            }
+            canvas.drawText(label, cx, headerH + clipTabsH / 2f + dp(5f), paint)
+        }
+        paint.isFakeBoldText = false
+        paint.textAlign = Paint.Align.LEFT
+    }
+
+    /** One clipboard card: two-line text, or a thumbnail + label for images. */
+    private fun drawClipCard(canvas: Canvas, item: String, top: Float, badge: Boolean) {
+        paint.color = theme.key
+        rect.set(dp(10f), top, width - dp(10f), top + clipCardH)
+        canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+        paint.color = theme.text
+        paint.textAlign = Paint.Align.RIGHT
+        val imgName = clipImageName(item)
+        if (imgName != null) {
+            val side = clipCardH - dp(18f)
+            val thumbLeft = width - dp(10f) - dp(9f) - side
+            val bmp = clipThumb(imgName)
+            if (bmp != null) {
+                srcRect.set(0, 0, bmp.width, bmp.height)
+                rect.set(thumbLeft, top + dp(9f), thumbLeft + side, top + dp(9f) + side)
+                canvas.drawBitmap(bmp, srcRect, rect, paint)
+            } else {
+                paint.color = theme.fnKey
+                rect.set(thumbLeft, top + dp(9f), thumbLeft + side, top + dp(9f) + side)
+                canvas.drawRoundRect(rect, dp(8f), dp(8f), paint)
+                paint.color = theme.text
+            }
+            paint.textSize = dp(14.5f)
+            canvas.drawText("🖼 تصویر کپی‌شده", thumbLeft - dp(10f), top + clipCardH / 2f + dp(5f), paint)
+        } else {
+            paint.textSize = dp(14.5f)
+            var badgeW = 0f
+            if (badge) {
+                paint.textSize = dp(10f)
+                badgeW = paint.measureText("ذخیره‌شده") + dp(16f)
+                paint.textSize = dp(14.5f)
+            }
+            val maxW = width - dp(48f) - if (badge) badgeW + dp(8f) else 0f
+            val (l1, l2) = wrapTwoLines(item.replace("\n", " "), paint, maxW)
+            val x = width - dp(26f)
+            if (l2 == null) {
+                canvas.drawText(l1, x, top + clipCardH / 2f + dp(5f), paint)
+            } else {
+                canvas.drawText(l1, x, top + dp(24f), paint)
+                paint.alpha = 150
+                paint.textSize = dp(13f)
+                canvas.drawText(l2, x, top + dp(47f), paint)
+                paint.alpha = 255
+            }
+            if (badge) {
+                val bh = dp(22f)
+                val bTop = top + (clipCardH - bh) / 2f
+                paint.color = theme.text
+                paint.alpha = 24
+                rect.set(dp(18f), bTop, dp(18f) + badgeW, bTop + bh)
+                canvas.drawRoundRect(rect, bh / 2f, bh / 2f, paint)
+                paint.alpha = 175
+                paint.textSize = dp(10f)
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText("ذخیره‌شده", dp(18f) + badgeW / 2f, bTop + bh / 2f + dp(3.5f), paint)
+                paint.alpha = 255
+                paint.color = theme.text
             }
         }
-        // page count from the rows already built above — clipPageCount()
-        // would rebuild the whole list a second time per draw
-        val pages = maxOf(1, (rows.size + clipRowsPerPage - 1) / clipRowsPerPage)
-        drawPager(canvas, headerH + clipRowH * clipRowsPerPage, clipPage, pages)
+        paint.textAlign = Paint.Align.LEFT
     }
 
     /** Word-wrapped full text of a clipboard item (long-press → مشاهده). */
@@ -1517,12 +1642,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     }
 
     private fun clipItemAt(x: Float, y: Float): ClipRow.Item? {
-        if (y < headerH) return null
-        val i = ((y - headerH) / clipRowH).toInt()
-        if (i < 0 || i >= clipRowsPerPage) return null
-        val rows = clipRows()
-        val idx = clipPage * clipRowsPerPage + i
-        return rows.getOrNull(idx) as? ClipRow.Item
+        val top = headerH + clipTabsH
+        if (y < top || y >= height - bottomBarH) return null
+        val rel = y - top + clipScrollY
+        val i = (rel / (clipCardH + clipGap)).toInt()
+        if (rel - i * (clipCardH + clipGap) > clipCardH) return null // the gap between cards
+        val item = clipTabItems().getOrNull(i) ?: return null
+        return ClipRow.Item(item, item in clipPinned)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -1535,6 +1661,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     return true
                 }
                 stopFling()
+                stopClipFling()
                 scrollMoved = false
                 downTouchY = e.y
                 lastTouchY = e.y
@@ -1568,6 +1695,20 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     }
                     if (scrollMoved) {
                         emojiScrollY = (emojiScrollY - (e.y - lastTouchY)).coerceIn(0f, maxEmojiScroll())
+                        invalidate()
+                    }
+                }
+                if (mode == PanelMode.CLIPBOARD && actionItem == null && previewItem == null) {
+                    if (!scrollMoved &&
+                        kotlin.math.abs(e.y - downTouchY) > dp(10f) &&
+                        downTouchY >= headerH + clipTabsH && downTouchY < height - bottomBarH
+                    ) {
+                        scrollMoved = true
+                        handler.removeCallbacks(longPress)
+                        pendingItem = null
+                    }
+                    if (scrollMoved) {
+                        clipScrollY = (clipScrollY - (e.y - lastTouchY)).coerceIn(0f, maxClipScroll())
                         invalidate()
                     }
                 }
@@ -1611,8 +1752,13 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     velocityTracker?.recycle()
                     velocityTracker = null
                     if (kotlin.math.abs(vy) > 350f) {
-                        flingVel = (-vy).coerceIn(-4000f, 4000f)
-                        handler.post(flingRunnable)
+                        if (mode == PanelMode.CLIPBOARD) {
+                            clipFlingVel = (-vy).coerceIn(-4000f, 4000f)
+                            handler.post(clipFlingRunnable)
+                        } else {
+                            flingVel = (-vy).coerceIn(-4000f, 4000f)
+                            handler.post(flingRunnable)
+                        }
                     }
                     performClick()
                     return true
@@ -1823,25 +1969,26 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     invalidate()
                     if (isGifTab) onGifTabShown?.invoke()
                 }
-            } else if (mode == PanelMode.CLIPBOARD && x > width - dp(170f)) {
+            } else if (mode == PanelMode.CLIPBOARD && clipTab == 0 && x > width - dp(170f)) {
                 onClearHistory?.invoke()
+            }
+            return
+        }
+        // clipboard tabs row (RTL: the right half is tab 0 = history)
+        if (mode == PanelMode.CLIPBOARD && y >= headerH && y < headerH + clipTabsH) {
+            val t = if (x > width / 2f) 0 else 1
+            if (t != clipTab) {
+                clipTab = t
+                clipScrollY = 0f
+                stopClipFling()
+                invalidate()
             }
             return
         }
         when (mode) {
             PanelMode.TRANSLATE -> Unit // translate buttons are handled above
             PanelMode.EMOJI -> handleEmojiGridTap(x, y)
-            PanelMode.CLIPBOARD -> {
-                val pagerTop = headerH + clipRowH * clipRowsPerPage
-                if (y >= pagerTop) {
-                    if (x < width / 3f) {
-                        if (clipPage > 0) { clipPage--; invalidate() }
-                    } else if (x > width * 2f / 3f) {
-                        if (clipPage < clipPageCount() - 1) { clipPage++; invalidate() }
-                    }
-                }
-                // item taps are handled on ACTION_UP via pendingItem
-            }
+            PanelMode.CLIPBOARD -> Unit // item taps are handled on ACTION_UP via pendingItem
             PanelMode.EDIT -> {
                 val cols = 3
                 val cellW = width / cols.toFloat()

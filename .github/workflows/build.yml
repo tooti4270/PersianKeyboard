@@ -47,11 +47,10 @@ jobs:
           name: persian-keyboard-apk
           path: PersianKeyboard.apk
 
-      - name: Publish to test-build release
+      - name: Publish to preview-build release (side channel, NOT the in-app update)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-build
-          name: test-build
+          tag_name: preview-build
+          name: preview-build
           files: |
             PersianKeyboard.apk
-            version.json
