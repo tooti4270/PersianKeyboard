@@ -554,7 +554,7 @@ class KeyboardView(context: Context) : View(context) {
         }
 
         when (key.type) {
-            KeyType.CHAR, KeyType.SYMBOLS, KeyType.NUMBERS, KeyType.SYMBOLS2 -> drawLabel(canvas, box)
+            KeyType.CHAR, KeyType.SYMBOLS, KeyType.NUMBERS, KeyType.SYMBOLS2, KeyType.DIGITS -> drawLabel(canvas, box)
             KeyType.SPACE -> drawSpace(canvas, box)
             KeyType.SHIFT -> drawIcon(canvas, r, shiftPath, filled = shiftState != ShiftState.OFF)
             KeyType.BACK -> drawIcon(canvas, r, backPath)
