@@ -168,15 +168,16 @@ object Layouts {
     fun numbers(lang: Lang, faDigits: Boolean = false): List<Row> {
         val fa = lang == Lang.FA
         val d = if (faDigits) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"
-        val stripW = 0.42f
+        val stripW = 0.55f
         val colW = 1.15f
-        fun stripKey(s: String) = Key(s, weight = stripW, size = KeySize.SMALL)
+fun stripPair(top: String, bottom: String) =
+            Key(top + "\n" + bottom, weight = stripW, size = KeySize.SMALL)
         fun digKey(i: Int) = Key(d[i].toString(), weight = colW, size = KeySize.DIALER)
         val inset = 0f
         return listOf(
             Row(
                 listOf(
-                    stripKey("."),
+                    stripPair(".", "+"),,
                     digKey(0), digKey(1), digKey(2),
                     Key("", type = KeyType.BACK, weight = colW),
                 ),
@@ -184,7 +185,7 @@ object Layouts {
             ),
             Row(
                 listOf(
-                    stripKey("+"),
+                    stripPair("×", "/"),,
                     digKey(3), digKey(4), digKey(5),
                     Key(
                         if (faDigits) "1234" else "۱۲۳۴",
@@ -195,7 +196,7 @@ object Layouts {
             ),
             Row(
                 listOf(
-                    stripKey("×"),
+                    stripPair("−", if (fa) "،" else ","),,
                     digKey(6), digKey(7), digKey(8),
                     Key("", type = KeyType.SPACE, weight = colW),
                 ),
@@ -203,16 +204,16 @@ object Layouts {
             ),
             Row(
                 listOf(
-                    stripKey(if (fa) "،" else ","),
+                    stripPair(":", "@"),,
                     Key(
-                        if (fa) "الف" else "ABC",
+                        "↩",
                         type = KeyType.SYMBOLS, weight = colW, size = KeySize.SMALL, fn = true,
                     ),
                     digKey(9),
                     Key("@?!", type = KeyType.SYMBOLS2, weight = colW, size = KeySize.SMALL, fn = true),
                     Key("", type = KeyType.ENTER, weight = colW, fn = true),
                 ),
-                tall = true, tight = true, inset = inset,
+                huge = true, tight = true, inset = inset,
             ),
         )
     }
