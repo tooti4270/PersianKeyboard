@@ -1034,15 +1034,24 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     /** While a panel is open, the system Back key returns to the typing page
-     *  instead of closing the whole keyboard. */
+     *  instead of closing the whole keyboard. The same applies to the dialer
+     *  and symbols pages (Ali): Back there returns to the letters page. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && panelShown) return true
+        if (keyCode == KeyEvent.KEYCODE_BACK && (numbers || symbols)) return true
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && panelShown) {
             showKeyboard()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && (numbers || symbols)) {
+            numbers = false
+            symbols = false
+            symbols2 = false
+            refresh()
             return true
         }
         return super.onKeyUp(keyCode, event)

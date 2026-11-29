@@ -1183,8 +1183,6 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             listOf(
                 DashBlock.Label("ابزارها"),
                 DashBlock.Tiles(m.tools),
-                DashBlock.Label("تم: ${m.currentThemeName}"),
-                DashBlock.Swatches,
                 DashBlock.Stepper,
             )
         } else {

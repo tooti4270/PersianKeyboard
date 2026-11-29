@@ -293,7 +293,11 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---------------------------------------------------------------- layout
 
-    private fun rowHeight(row: Row) = if (row.short) shortKeyH else keyH
+    private fun rowHeight(row: Row) = when {
+        row.short -> shortKeyH
+        row.tall -> keyH * 1.28f
+        else -> keyH
+    }
 
     /**
      * Vertical scale: the user's height setting, shortened in landscape —

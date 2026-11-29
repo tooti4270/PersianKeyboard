@@ -20,6 +20,8 @@ data class Row(
     val keys: List<Key>,
     val short: Boolean = false,
     val inset: Float = 0f,
+    /** Taller than a normal row (the dialer pad's digit rows). */
+    val tall: Boolean = false,
 )
 
 enum class Lang { FA, EN }
@@ -157,12 +159,19 @@ object Layouts {
      */
     fun numbers(lang: Lang): List<Row> {
         val fa = lang == Lang.FA
+        // a tidy pad: one uniform 3-column grid (columns line up 1-4-7-. /
+        // 2-5-8-0 / 3-6-9-⌫), taller rows, a slight side inset, and the
+        // extra symbols small in a short strip on top
+        val gridInset = 0.05f
         return listOf(
-            Row(chars("-/:;()\$&@\""), short = true),
-            Row(chars("123")),
-            Row(chars("456")),
-            Row(chars("789")),
-            Row(listOf(k("."), k("0"), back())),
+            Row("-/:;()\$&@\"".map { Key(it.toString(), size = KeySize.SMALL) }, short = true),
+            Row(chars("123"), tall = true, inset = gridInset),
+            Row(chars("456"), tall = true, inset = gridInset),
+            Row(chars("789"), tall = true, inset = gridInset),
+            Row(
+                listOf(k("."), k("0"), Key("", type = KeyType.BACK, weight = 1f)),
+                tall = true, inset = gridInset,
+            ),
             Row(
                 listOf(
                     Key(
