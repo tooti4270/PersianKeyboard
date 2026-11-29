@@ -595,14 +595,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     fun showMode(m: PanelMode) {
         mode = m
         freezeRecents() // freeze the Recents order for this visit
-        // the kaomoji/GIF tabs move or vanish with their toggles; a stale
-        // index past the end crashed currentEmojis() (CATEGORIES[tab - 1])
-        val maxTab = when {
-            showGifTab -> gifTabIndex
-            showKaomojiTab -> kaomojiTabIndex
-            else -> EmojiData.CATEGORIES.size + favCount
-        }
-        if (tab > maxTab) tab = 0
+        // Ali's rule: the emoji panel ALWAYS reopens on the Recents tab,
+        // whichever category was used last time. (Resetting unconditionally
+        // also keeps tab valid when the kaomoji/GIF toggles move indices.)
+        tab = 0
         page = 0
         clipTab = 0
         clipScrollY = 0f
