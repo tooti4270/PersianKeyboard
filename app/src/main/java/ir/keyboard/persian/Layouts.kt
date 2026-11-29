@@ -170,14 +170,14 @@ object Layouts {
         val d = if (faDigits) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"
         val stripW = 0.55f
         val colW = 1.15f
-fun stripPair(top: String, bottom: String) =
+        fun stripPair(top: String, bottom: String) =
             Key(top + "\n" + bottom, weight = stripW, size = KeySize.SMALL)
         fun digKey(i: Int) = Key(d[i].toString(), weight = colW, size = KeySize.DIALER)
         val inset = 0f
         return listOf(
             Row(
                 listOf(
-                    stripPair(".", "+"),,
+                    stripPair(".", "+"),
                     digKey(0), digKey(1), digKey(2),
                     Key("", type = KeyType.BACK, weight = colW),
                 ),
@@ -185,7 +185,7 @@ fun stripPair(top: String, bottom: String) =
             ),
             Row(
                 listOf(
-                    stripPair("×", "/"),,
+                    stripPair("×", "/"),
                     digKey(3), digKey(4), digKey(5),
                     Key(
                         if (faDigits) "1234" else "۱۲۳۴",
@@ -196,7 +196,7 @@ fun stripPair(top: String, bottom: String) =
             ),
             Row(
                 listOf(
-                    stripPair("−", if (fa) "،" else ","),,
+                    stripPair("−", if (fa) "،" else ","),
                     digKey(6), digKey(7), digKey(8),
                     Key("", type = KeyType.SPACE, weight = colW),
                 ),
@@ -204,7 +204,7 @@ fun stripPair(top: String, bottom: String) =
             ),
             Row(
                 listOf(
-                    stripPair(":", "@"),,
+                    stripPair(":", "@"),
                     Key(
                         "↩",
                         type = KeyType.SYMBOLS, weight = colW, size = KeySize.SMALL, fn = true,
