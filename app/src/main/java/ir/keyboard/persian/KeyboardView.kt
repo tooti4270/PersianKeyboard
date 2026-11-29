@@ -317,9 +317,13 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun rowHeight(row: Row) = when {
         row.short -> shortKeyH
+        row.huge -> keyH * 1.5f
         row.tall -> keyH * 1.28f
         else -> keyH
     }
+
+    /** The vertical gap above [row]; tight rows (the dialer pad) sit closer together. */
+    private fun rowGapFor(row: Row) = if (row.tight) rowGap * 0.45f else rowGap
 
     /**
      * Vertical scale: the user's height setting, shortened in landscape —
@@ -344,7 +348,7 @@ class KeyboardView(context: Context) : View(context) {
         var height = padTop + padBottom + (bottomInset * 0.35f).toInt()
         rows.forEachIndexed { i, row ->
             height += rowHeight(row)
-            if (i > 0) height += rowGap
+            if (i > 0) height += rowGapFor(row)
         }
         setMeasuredDimension(width, (height * heightScale()).toInt())
     }
@@ -372,16 +376,17 @@ class KeyboardView(context: Context) : View(context) {
         val scale = heightScale()
         var y = padTop * scale
         rows.forEachIndexed { i, row ->
-            if (i > 0) y += rowGap * scale
+            if (i > 0) y += rowGapFor(row) * scale
             val h = rowHeight(row) * scale
             val inset = width * row.inset
-            val available = width - 2 * padH - 2 * inset - gap * (row.keys.size - 1)
+            val g = if (row.tight) gap * 0.4f else gap
+            val available = width - 2 * padH - 2 * inset - g * (row.keys.size - 1)
             val unit = available / row.keys.sumOf { it.weight.toDouble() }.toFloat()
             var x = padH + inset
             for (key in row.keys) {
                 val w = unit * key.weight
                 boxes.add(KeyBox(key, RectF(x, y, x + w, y + h)))
-                x += w + gap
+                x += w + g
             }
             y += h
         }
@@ -578,6 +583,7 @@ class KeyboardView(context: Context) : View(context) {
         val baseSize = sp(
             when (key.size) {
                 KeySize.NUMBER -> 17f
+                KeySize.DIALER -> 30f
                 KeySize.SMALL -> 14f
                 KeySize.NORMAL -> if (lang == Lang.FA) 24f else 22f
             }

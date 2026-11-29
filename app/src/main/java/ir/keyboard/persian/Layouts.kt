@@ -2,7 +2,7 @@ package ir.keyboard.persian
 
 enum class KeyType { CHAR, SHIFT, BACK, ENTER, SPACE, SYMBOLS, LANG, NUMBERS, SYMBOLS2, DIGITS }
 
-enum class KeySize { NORMAL, NUMBER, SMALL }
+enum class KeySize { NORMAL, NUMBER, SMALL, DIALER }
 
 data class Key(
     val label: String,
@@ -22,6 +22,10 @@ data class Row(
     val inset: Float = 0f,
     /** Taller than a normal row (the dialer pad's digit rows). */
     val tall: Boolean = false,
+    /** Even taller than [tall] (the dialer pad's big digit rows). */
+    val huge: Boolean = false,
+    /** Half-height row gaps and slimmer key gaps (the dialer pad's tight, edge-to-edge grid). */
+    val tight: Boolean = false,
 )
 
 enum class Lang { FA, EN }
@@ -164,11 +168,11 @@ object Layouts {
     fun numbers(lang: Lang, faDigits: Boolean = false): List<Row> {
         val fa = lang == Lang.FA
         val d = if (faDigits) "۱۲۳۴۵۶۷۸۹۰" else "1234567890"
-        val stripW = 0.55f
+        val stripW = 0.42f
         val colW = 1.15f
         fun stripKey(s: String) = Key(s, weight = stripW, size = KeySize.SMALL)
-        fun digKey(i: Int) = Key(d[i].toString(), weight = colW)
-        val inset = 0.02f
+        fun digKey(i: Int) = Key(d[i].toString(), weight = colW, size = KeySize.DIALER)
+        val inset = 0f
         return listOf(
             Row(
                 listOf(
@@ -176,7 +180,7 @@ object Layouts {
                     digKey(0), digKey(1), digKey(2),
                     Key("", type = KeyType.BACK, weight = colW),
                 ),
-                tall = true, inset = inset,
+                huge = true, tight = true, inset = inset,
             ),
             Row(
                 listOf(
@@ -187,7 +191,7 @@ object Layouts {
                         type = KeyType.DIGITS, weight = colW, size = KeySize.SMALL, fn = true,
                     ),
                 ),
-                tall = true, inset = inset,
+                huge = true, tight = true, inset = inset,
             ),
             Row(
                 listOf(
@@ -195,7 +199,7 @@ object Layouts {
                     digKey(6), digKey(7), digKey(8),
                     Key("", type = KeyType.SPACE, weight = colW),
                 ),
-                tall = true, inset = inset,
+                huge = true, tight = true, inset = inset,
             ),
             Row(
                 listOf(
@@ -208,7 +212,7 @@ object Layouts {
                     Key("@?!", type = KeyType.SYMBOLS2, weight = colW, size = KeySize.SMALL, fn = true),
                     Key("", type = KeyType.ENTER, weight = colW, fn = true),
                 ),
-                inset = inset,
+                tall = true, tight = true, inset = inset,
             ),
         )
     }
