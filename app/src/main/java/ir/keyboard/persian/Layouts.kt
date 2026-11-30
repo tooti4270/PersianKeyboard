@@ -128,8 +128,21 @@ object Layouts {
         Key(label, type = KeyType.SYMBOLS2, weight = 1.3f, size = KeySize.SMALL, fn = true)
 
     /**
-     * Two symbol sub-pages, flagship-style (Ali, from the KBoard reference):
-     * the =\< key on page 1 opens page 2 with the advanced symbols, =\> returns.
+     * A symbols-page key the FrostKeys way: the first popup becomes the
+     * key's single long-press [Key.alt] (hint + preview + typed on release);
+     * several popups open the chooser popup on long-press instead.
+     */
+    private fun sym(label: String, vararg popups: String): Key = when {
+        popups.isEmpty() -> Key(label)
+        popups.size == 1 -> Key(label, alt = popups[0])
+        else -> Key(label, alt = popups[0], popup = popups.toList())
+    }
+
+    /**
+     * Two symbol sub-pages copied from FrostKeys (HeliBoard's symbols +
+     * symbols_shifted layouts, Arabic variant for the Persian page): the
+     * =\< key on page 1 opens page 2 with the advanced symbols, =\> returns.
+     * Almost every key carries its FrostKeys long-press popups.
      */
     fun symbols(lang: Lang, page2: Boolean = false): List<Row> {
         val fa = lang == Lang.FA
@@ -140,17 +153,77 @@ object Layouts {
         return if (!page2) {
             listOf(
                 digits("1234567890"),
-                Row(chars("@#\$_&-+()/")),
-                Row(chars("*\"':;!~=%")),
-                Row(listOf(symSwitch("=\\<")) + chars(if (fa) "`|<>{}؟" else "`|<>{}?") + back()),
+                Row(
+                    listOf(
+                        sym("@"), sym("#"), sym("$"),
+                        sym("_", "٪", "%", "‰"),
+                        sym("&"),
+                        sym("-", "–", "—", "·"),
+                        sym("+", "±"),
+                        sym("(", "<", "{", "[", "﴾"),
+                        sym(")", ">", "}", "]", "﴿"),
+                        sym("/"),
+                    )
+                ),
+                Row(
+                    listOf(symSwitch("=\\<")) +
+                        listOf(
+                            sym("*", "٭", "★", "†", "‡"),
+                            sym("\""), sym("'"),
+                            sym("«"), sym("»"),
+                            sym(":"),
+                            if (fa) sym("؛", ";") else sym(";"),
+                            sym("!"),
+                            if (fa) sym("؟") else sym("?"),
+                        ) + back()
+                ),
+                Row(
+                    listOf(
+                        sym("٪", "%", "‰"),
+                        sym("\\"), sym("|"),
+                        sym("="),
+                        sym("["), sym("]"),
+                        sym("<"), sym(">"),
+                        sym("{", "﴾"), sym("}", "﴿"),
+                    )
+                ),
                 bottomRow,
             )
         } else {
             listOf(
                 digits("1234567890"),
-                Row(chars("~`|•√π÷×¶∆")),
-                Row(chars("£€\$¢^°=[]")),
-                Row(listOf(symSwitch("=\\>")) + chars("\\©®™%§") + back()),
+                Row(
+                    listOf(
+                        sym("~"), sym("`"),
+                        sym("|", "•", "♪", "♥", "♠", "♦", "♣"),
+                        sym("•"),
+                        sym("√"),
+                        sym("π", "Π"),
+                        sym("÷"), sym("×"),
+                        sym("¶", "§"),
+                        sym("∆"),
+                    )
+                ),
+                Row(
+                    listOf(
+                        sym("£"), sym("€"), sym("$"), sym("¢"),
+                        sym("^", "↑", "↓", "←", "→"),
+                        sym("°", "′", "″"),
+                        sym("=", "≠", "⁼", "≈", "∞"),
+                        sym("{"), sym("}"),
+                        sym("\\"),
+                    )
+                ),
+                Row(
+                    listOf(symSwitch("=\\>")) +
+                        listOf(
+                            sym("©"), sym("®"), sym("™"),
+                            sym("%", "℅"),
+                            sym("["), sym("]"),
+                            sym("<", "‹", "≤", "«"),
+                            sym(">", "›", "≥", "»"),
+                        ) + back()
+                ),
                 bottomRow,
             )
         }
