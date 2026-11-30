@@ -491,7 +491,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private var downCellEmoji: String? = null
     private val toneRunnable = Runnable {
         val e = downCellEmoji ?: return@Runnable
-        if (tab == 0 && !(showSkinTones && e in EmojiData.TONEABLE)) {
+        if (downCellTab == 0 && !(showSkinTones && e in EmojiData.TONEABLE)) {
             // in Recents, a long-press manages the entry instead
             // (favorite / remove / clear-all bar in the header)
             recentActionBase = e
@@ -520,6 +520,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         override fun run() {
             emojiScrollY = (emojiScrollY + flingVel * 0.016f).coerceIn(0f, maxEmojiScroll())
             flingVel *= 0.94f
+            syncTabToScroll()
             invalidate()
             if (kotlin.math.abs(flingVel) > 40f &&
                 emojiScrollY > 0f && emojiScrollY < maxEmojiScroll()
@@ -534,18 +535,64 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         flingVel = 0f
     }
 
+    /** One category block in the FrostKeys-style continuous emoji stream. */
+    private data class EmojiSection(val tabIndex: Int, val title: String, val emojis: List<String>)
+
+    private val emojiHeaderH get() = dp(30f)
+
+    /**
+     * The emoji stream: Recents, Favorites (when its tab is on), then every
+     * category back to back — one continuous scroll like FrostKeys' emoji
+     * list, instead of a separate grid per tab. Kaomoji and GIF keep their
+     * own tabs (they are not emoji categories).
+     */
+    private fun emojiSections(): List<EmojiSection> {
+        val list = mutableListOf<EmojiSection>()
+        list += EmojiSection(0, "اخیرها", recentsShown)
+        if (showFavoritesTab) list += EmojiSection(favTabIndex, "موردعلاقه‌ها", emojiFavorites)
+        EmojiData.CATEGORIES.forEachIndexed { i, cat ->
+            list += EmojiSection(i + 1 + favCount, cat.title, cat.emojis)
+        }
+        return list
+    }
+
+    private fun sectionRows(count: Int) = (count + gridCols - 1) / gridCols
+
+    /** Header + grid rows; an empty section still gets one note row. */
+    private fun sectionHeight(s: EmojiSection): Float =
+        emojiHeaderH + (if (s.emojis.isEmpty()) cellH else sectionRows(s.emojis.size) * cellH)
+
+    private fun sectionOffset(sections: List<EmojiSection>, tabIndex: Int): Float {
+        var y = 0f
+        for (s in sections) {
+            if (s.tabIndex == tabIndex) return y
+            y += sectionHeight(s)
+        }
+        return 0f
+    }
+
+    /** The stream section at the top of the viewport (drives the tab pill). */
+    private fun streamTabAtScroll(): Int {
+        val sections = emojiSections()
+        var y = 0f
+        for (s in sections) {
+            val h = sectionHeight(s)
+            if (emojiScrollY < y + h - emojiHeaderH) return s.tabIndex
+            y += h
+        }
+        return sections.lastOrNull()?.tabIndex ?: 0
+    }
+
+    private fun syncTabToScroll() {
+        if (mode != PanelMode.EMOJI || isKaomojiTab || isGifTab) return
+        val t = streamTabAtScroll()
+        if (t != tab) tab = t
+    }
+
     private fun emojiContentH(): Float {
-        val count = when {
-            isGifTab -> gifThumbs.size
-            isKaomojiTab -> EmojiData.KAOMOJI.size
-            else -> currentEmojis().size
-        }
-        val cols = when {
-            isGifTab -> 4
-            isKaomojiTab -> 2
-            else -> gridCols
-        }
-        return ((count + cols - 1) / cols) * cellH
+        if (isGifTab) return ((gifThumbs.size + 3) / 4) * cellH
+        if (isKaomojiTab) return ((EmojiData.KAOMOJI.size + 1) / 2) * cellH
+        return emojiSections().fold(0f) { acc, s -> acc + sectionHeight(s) }
     }
 
     private fun maxEmojiScroll(): Float = maxOf(0f, emojiContentH() - cellH * 5)
@@ -941,19 +988,6 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         }
         val top = headerH
         val viewH = cellH * 5
-        val emojis = currentEmojis()
-        if (!isKaomojiTab && emojis.isEmpty()) {
-            paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.onBgHint
-            paint.textSize = dp(15f)
-            canvas.drawText(
-                if (isFavTab) "هنوز موردعلاقه‌ای نداری؛ روی یک ایموجی نگه دار تا اینجا بیاید"
-                else "هنوز ایموجی‌ای استفاده نکردی",
-                width / 2f, top + viewH / 2f, paint,
-            )
-            paint.textAlign = Paint.Align.LEFT
-            return
-        }
         canvas.save()
         canvas.clipRect(0f, top, width.toFloat(), top + viewH)
         canvas.translate(0f, top - emojiScrollY)
@@ -978,37 +1012,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 val baseline = cy - (paint.descent() + paint.ascent()) / 2f
                 canvas.drawText(EmojiData.KAOMOJI[idx], cx, baseline, paint)
             }
+            paint.textAlign = Paint.Align.LEFT
         } else {
-            val cols = gridCols
-            val cellW = width / cols.toFloat()
-            paint.textAlign = Paint.Align.CENTER
-            paint.color = theme.onBgText
-            val emojiSize = if (compactGrid) dp(24f) else dp(29f)
-            paint.textSize = emojiSize
-            // favorites membership as a set, rebuilt only when the list
-            // instance changes (was a linear scan per emoji per frame)
-            if (emojiFavorites !== favSetSource) {
-                favSetSource = emojiFavorites
-                favSetCache = emojiFavorites.toHashSet()
-            }
-            val from = firstRow * cols
-            val to = minOf(emojis.size, (lastRow + 1) * cols)
-            for (idx in from until to) {
-                val r = idx / cols
-                val c = idx % cols
-                val cx = cellW * c + cellW / 2f
-                val cy = r * cellH + cellH / 2f
-                val baseline = cy - (paint.descent() + paint.ascent()) / 2f
-                canvas.drawText(emojis[idx], cx, baseline, paint)
-                // a tiny star marks his favorites in every tab
-                if (showFavoritesTab && emojis[idx] in favSetCache) {
-                    paint.textSize = dp(9f)
-                    canvas.drawText("⭐", cx + cellW / 2f - dp(8f), cy - cellH / 2f + dp(11f), paint)
-                    paint.textSize = emojiSize
-                }
-            }
+            drawEmojiStream(canvas, viewH)
         }
-        paint.textAlign = Paint.Align.LEFT
         canvas.restore()
         // scrollbar
         val content = emojiContentH()
@@ -1039,6 +1046,73 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             canvas.drawText(held, width / 2f, baseline, paint)
             paint.textAlign = Paint.Align.LEFT
         }
+    }
+
+    /**
+     * The continuous emoji stream (canvas already translated into content
+     * coordinates): every section draws its header, then its visible grid
+     * rows. Sections outside the window are skipped whole.
+     */
+    private fun drawEmojiStream(canvas: Canvas, viewH: Float) {
+        val cols = gridCols
+        val cellW = width / cols.toFloat()
+        val winTop = emojiScrollY
+        val winBottom = emojiScrollY + viewH
+        // favorites membership as a set, rebuilt only when the list
+        // instance changes (was a linear scan per emoji per frame)
+        if (emojiFavorites !== favSetSource) {
+            favSetSource = emojiFavorites
+            favSetCache = emojiFavorites.toHashSet()
+        }
+        val emojiSize = if (compactGrid) dp(24f) else dp(29f)
+        var y = 0f
+        for (s in emojiSections()) {
+            val h = sectionHeight(s)
+            if (y + h >= winTop && y <= winBottom) {
+                paint.textAlign = Paint.Align.RIGHT
+                paint.color = theme.onBgHint
+                paint.textSize = dp(12.5f)
+                canvas.drawText(s.title, width - dp(14f), y + emojiHeaderH / 2f + dp(4.5f), paint)
+                if (s.emojis.isEmpty()) {
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = dp(14f)
+                    canvas.drawText(
+                        if (s.tabIndex == 0) "هنوز ایموجی‌ای استفاده نکردی"
+                        else "هنوز موردعلاقه‌ای نداری؛ روی یک ایموجی نگه دار تا اینجا بیاید",
+                        width / 2f, y + emojiHeaderH + cellH / 2f + dp(5f), paint,
+                    )
+                } else {
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.color = theme.onBgText
+                    paint.textSize = emojiSize
+                    val rows = sectionRows(s.emojis.size)
+                    val firstRow = ((winTop - y - emojiHeaderH) / cellH).toInt().coerceAtLeast(0)
+                    val lastRow = minOf(rows - 1, ((winBottom - y - emojiHeaderH) / cellH).toInt())
+                    if (lastRow >= firstRow) {
+                        for (r in firstRow..lastRow) {
+                            for (c in 0 until cols) {
+                                val idx = r * cols + c
+                                if (idx >= s.emojis.size) break
+                                val e = s.emojis[idx]
+                                val cx = cellW * c + cellW / 2f
+                                val cy = y + emojiHeaderH + r * cellH + cellH / 2f
+                                val baseline = cy - (paint.descent() + paint.ascent()) / 2f
+                                canvas.drawText(e, cx, baseline, paint)
+                                // a tiny star marks his favorites in every section
+                                if (showFavoritesTab && e in favSetCache) {
+                                    paint.textSize = dp(9f)
+                                    canvas.drawText("⭐", cx + cellW / 2f - dp(8f), cy - cellH / 2f + dp(11f), paint)
+                                    paint.textSize = emojiSize
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            y += h
+            if (y > winBottom) break
+        }
+        paint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawTabs(canvas: Canvas) {
@@ -1686,15 +1760,29 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     // ------------------------------------------------------------- touch
 
+    /** Section tab of the most recently pressed emoji cell (stream mode). */
+    private var downCellTab = 0
+
     private fun emojiCellAt(x: Float, y: Float): String? {
         if (y < headerH || isKaomojiTab || isGifTab) return null
         if (y >= headerH + cellH * 5) return null
         val cols = gridCols
         val cellW = width / cols.toFloat()
         val c = (x / cellW).toInt().coerceIn(0, cols - 1)
-        val r = ((y - headerH + emojiScrollY) / cellH).toInt()
-        val idx = r * cols + c
-        return currentEmojis().getOrNull(idx)
+        val contentY = y - headerH + emojiScrollY
+        var acc = 0f
+        for (s in emojiSections()) {
+            val h = sectionHeight(s)
+            if (contentY < acc + h) {
+                val local = contentY - acc - emojiHeaderH
+                if (local < 0f) return null // the section header itself
+                val r = (local / cellH).toInt()
+                downCellTab = s.tabIndex
+                return s.emojis.getOrNull(r * cols + c)
+            }
+            acc += h
+        }
+        return null
     }
 
     private fun clipItemAt(x: Float, y: Float): ClipRow.Item? {
@@ -1762,6 +1850,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                     }
                     if (scrollMoved) {
                         emojiScrollY = (emojiScrollY - (e.y - lastTouchY)).coerceIn(0f, maxEmojiScroll())
+                        syncTabToScroll()
                         invalidate()
                     }
                 }
@@ -1932,13 +2021,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             EmojiData.KAOMOJI.getOrNull(idx)?.let { onEmoji?.invoke(it) }
             return
         }
-        val emojis = currentEmojis()
-        if (emojis.isEmpty()) return
-        val cols = gridCols
-        val cellW = width / cols.toFloat()
-        val c = (x / cellW).toInt().coerceIn(0, cols - 1)
-        val idx = r * cols + c
-        emojis.getOrNull(idx)?.let { onEmoji?.invoke(it) }
+        emojiCellAt(x, y)?.let { onEmoji?.invoke(it) }
     }
 
     private fun handleDashTap(x: Float, y: Float) {
@@ -2036,12 +2119,15 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             if (mode == PanelMode.EMOJI) {
                 val n = totalTabs
                 val t = (x / (width / n.toFloat())).toInt().coerceIn(0, n - 1)
-                if (t != tab) {
+                if (t != tab || isKaomojiTab || isGifTab) {
                     tab = t
                     if (t == 0) freezeRecents() // re-entering Recents: refresh the snapshot
                     page = 0
-                    emojiScrollY = 0f
                     stopFling()
+                    // stream tabs scroll the river to their section (the
+                    // FrostKeys tab jump); kaomoji/GIF keep their own page
+                    emojiScrollY = if (isKaomojiTab || isGifTab) 0f
+                    else sectionOffset(emojiSections(), t).coerceIn(0f, maxEmojiScroll())
                     invalidate()
                     if (isGifTab) onGifTabShown?.invoke()
                 }
