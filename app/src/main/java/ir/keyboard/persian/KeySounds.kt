@@ -108,8 +108,10 @@ object KeySounds {
             Kind.ENTER -> enterId
             Kind.GENERIC -> -1
         }.takeIf { it > 0 } ?: genericIds.randomOrNull() ?: return
+        // FrostKeys' keypress sound volume setting scales every press
+        val vol = 0.95f * (prefsRef?.soundVolume ?: 100) / 100f
         try {
-            sp.play(id, 0.95f, 0.95f, 1, 0, Random.nextFloat() * 0.06f + 0.97f)
+            sp.play(id, vol, vol, 1, 0, Random.nextFloat() * 0.06f + 0.97f)
         } catch (e: Exception) {
         }
     }
@@ -119,8 +121,9 @@ object KeySounds {
         ensure(context)
         val sp = pool ?: return
         if (releaseId <= 0) return
+        val vol = 0.32f * (prefsRef?.soundVolume ?: 100) / 100f
         try {
-            sp.play(releaseId, 0.32f, 0.32f, 0, 0, Random.nextFloat() * 0.1f + 1.02f)
+            sp.play(releaseId, vol, vol, 0, 0, Random.nextFloat() * 0.1f + 1.02f)
         } catch (e: Exception) {
         }
     }

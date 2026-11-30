@@ -212,6 +212,75 @@ class Prefs(context: Context) {
         get() = sp.getInt("key_sound_preset", 0)
         set(v) = sp.edit().putInt("key_sound_preset", v).apply()
 
+    // ---------------------------------------------------------------
+    // Batch 1 of the FrostKeys copy: fine-grained behaviour settings.
+    // Display preferences that mirror FrostKeys' defaults keep the
+    // current behaviour as their default; new behaviours stay OFF.
+    // ---------------------------------------------------------------
+
+    /** Long-press timeout in ms (FrostKeys: key_longpress_timeout). */
+    var longPressMs: Int
+        get() = sp.getInt("long_press_ms", 200)
+        set(v) = sp.edit().putInt("long_press_ms", v).apply()
+
+    /** Key-press sound volume, percent 0..100 (FrostKeys: keypress_sound_volume). */
+    var soundVolume: Int
+        get() = sp.getInt("sound_volume", 100)
+        set(v) = sp.edit().putInt("sound_volume", v).apply()
+
+    /** Side padding scale, percent 0..200 (FrostKeys: side_padding_scale). */
+    var sidePadding: Int
+        get() = sp.getInt("side_padding", 100)
+        set(v) = sp.edit().putInt("side_padding", v).apply()
+
+    /** Bottom padding scale, percent 0..200 (FrostKeys: bottom_padding_scale). */
+    var bottomPadding: Int
+        get() = sp.getInt("bottom_padding", 100)
+        set(v) = sp.edit().putInt("bottom_padding", v).apply()
+
+    /** Show the number row on the letters layout (FrostKeys: show_number_row). */
+    var showNumberRow: Boolean
+        get() = bool("show_number_row", true)
+        set(v) = boolSet("show_number_row", v)
+
+    /** Show the number row on the symbols pages (FrostKeys: show_number_row_in_symbols). */
+    var showNumberRowSymbols: Boolean
+        get() = bool("show_number_row_symbols", true)
+        set(v) = boolSet("show_number_row_symbols", v)
+
+    /** Show the small long-press hints on keys (FrostKeys: show_hints). */
+    var showHints: Boolean
+        get() = bool("show_hints", true)
+        set(v) = boolSet("show_hints", v)
+
+    /** Narrower gaps between keys (FrostKeys: narrow_key_gaps). */
+    var narrowGaps: Boolean
+        get() = bool("f_narrow_gaps")
+        set(v) = boolSet("f_narrow_gaps", v)
+
+    /** Space-trackpad sensitivity, percent 50..200 (FrostKeys: touchpad_sensitivity). */
+    var trackpadSensitivity: Int
+        get() = sp.getInt("trackpad_sensitivity", 100)
+        set(v) = sp.edit().putInt("trackpad_sensitivity", v).apply()
+
+    /** After picking an emoji, jump straight back to letters (FrostKeys: abc_after_emoji). */
+    var abcAfterEmoji: Boolean
+        get() = bool("f_abc_after_emoji")
+        set(v) = boolSet("f_abc_after_emoji", v)
+
+    /** Clipboard retention in hours; 0 = forever (FrostKeys: clipboard_history_retention_time). */
+    var clipRetentionHours: Int
+        get() = sp.getInt("clip_retention_hours", 0)
+        set(v) = sp.edit().putInt("clip_retention_hours", v).apply()
+
+    /** Capture time (epoch ms) per clipHistory entry, same order, comma-joined. */
+    var clipTimes: List<Long>
+        get() = sp.getString("clip_times", "")
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+        set(value) = sp.edit().putString("clip_times", value.joinToString(",")).apply()
+
     /** Check for a newer build each time the app opens (in-app update). */
     var autoUpdateCheck: Boolean
         get() = bool("auto_update_check", false)

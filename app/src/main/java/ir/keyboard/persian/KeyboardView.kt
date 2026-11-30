@@ -56,11 +56,13 @@ class KeyboardView(context: Context) : View(context) {
     private val boxes = mutableListOf<KeyBox>()
 
     // ---- sizes (scaled from the 1080 px design) ----
-    private val padH = dp(11f)
+    // side/bottom padding follow FrostKeys' padding-scale settings
+    private val padH get() = dp(11f) * prefs.sidePadding / 100f
     private val padTop = dp(11f)
-    private val padBottom = dp(13f)
-    private val gap get() = dp(3f) * theme.gapScale
-    private val rowGap get() = dp(5f) * theme.gapScale
+    private val padBottom get() = dp(13f) * prefs.bottomPadding / 100f
+    private val gapScale get() = theme.gapScale * if (prefs.narrowGaps) 0.5f else 1f
+    private val gap get() = dp(3f) * gapScale
+    private val rowGap get() = dp(5f) * gapScale
     private val keyH = dp(50f)
     private val shortKeyH = dp(40f)
     private val radius: Float
@@ -631,7 +633,7 @@ class KeyboardView(context: Context) : View(context) {
 
         // small corner hint (long-press character)
         val alt = key.alt
-        if (alt != null && key.type == KeyType.CHAR) {
+        if (alt != null && key.type == KeyType.CHAR && prefs.showHints) {
             val hint = if (shifted() && lang == Lang.FA) key.label else alt
             hintPaint.typeface = labelTypeface
             hintPaint.color = theme.hint
@@ -749,7 +751,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (i >= 0 && current != null && current.key.type == KeyType.SPACE &&
                     prefs.spaceTrackpad && !spaceLongFired
                 ) {
-                    val steps = ((e.getX(i) - downX) / dp(16f)).toInt()
+                    val steps = ((e.getX(i) - downX) / (dp(16f) * 100f / prefs.trackpadSensitivity)).toInt()
                     if (steps != trackpadSteps) {
                         val d = steps - trackpadSteps
                         trackpadSteps = steps
@@ -801,7 +803,7 @@ class KeyboardView(context: Context) : View(context) {
                             glideSeq += box
                         }
                         handler.removeCallbacks(longPress)
-                        handler.postDelayed(longPress, LONG_PRESS_MS)
+                        handler.postDelayed(longPress, prefs.longPressMs.toLong())
                         invalidate()
                     }
                 }
@@ -850,9 +852,9 @@ class KeyboardView(context: Context) : View(context) {
             listener?.onKey(box.key, false)
             consumed = true
             previewBox = null
-            handler.postDelayed(repeatDelete, LONG_PRESS_MS)
+            handler.postDelayed(repeatDelete, prefs.longPressMs.toLong())
         } else {
-            handler.postDelayed(longPress, LONG_PRESS_MS)
+            handler.postDelayed(longPress, prefs.longPressMs.toLong())
         }
         invalidate()
     }
@@ -965,6 +967,5 @@ class KeyboardView(context: Context) : View(context) {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
     companion object {
-        private const val LONG_PRESS_MS = 200L
     }
 }

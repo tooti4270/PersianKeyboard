@@ -205,6 +205,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
                 pv.emojiRecents = prefs.emojiRecents
                 bumpEmojiCount(emoji)
             }
+            if (prefs.abcAfterEmoji) showKeyboard()
         }
         pv.onPinToggle = { item ->
             val pinned = prefs.clipPinned.toMutableList()
@@ -303,6 +304,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
         resetTap()
         exitSearch()
         captureClip()
+        pruneClipRetention()
         updateEmojiStrip()
         refreshClipChip()
         applyLayoutMode()
@@ -342,6 +344,16 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
         return theme
     }
 
+    /** FrostKeys' number-row visibility settings, applied to the built rows. */
+    private fun applyNumberRowPref(rows: List<Row>): List<Row> {
+        if (numbers) return rows // the dialer page is all numbers by design
+        val first = rows.firstOrNull() ?: return rows
+        val isDigitRow = first.keys.isNotEmpty() && first.keys.all { it.size == KeySize.NUMBER }
+        if (!isDigitRow) return rows
+        val show = if (symbols) prefs.showNumberRowSymbols else prefs.showNumberRow
+        return if (show) rows else rows.drop(1)
+    }
+
     private fun refresh() {
         toolbarView?.showEdit = prefs.editPanel
         toolbarView?.showCalc = prefs.calculator && !prefs.editPanel
@@ -357,7 +369,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
             }
         }
         keyboardView?.setState(
-            rows = Layouts.get(lang, symbols, numbers, symbols2, faDigits),
+            rows = applyNumberRowPref(Layouts.get(lang, symbols, numbers, symbols2, faDigits)),
             theme = currentTheme(),
             lang = lang,
             symbols = symbols,
@@ -1538,7 +1550,40 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
         val current = currentClipText() ?: return
         val history = prefs.clipHistory
         if (history.firstOrNull() == current) return
-        prefs.clipHistory = (listOf(current) + history.filter { it != current }).take(50)
+        // keep the parallel capture-time list in sync for the retention rule
+        val now = System.currentTimeMillis()
+        val times = prefs.clipTimes
+        val kept = history.mapIndexed { i, item -> item to (times.getOrNull(i) ?: now) }
+            .filter { it.first != current }
+        val merged = (listOf(current to now) + kept).take(50)
+        prefs.clipHistory = merged.map { it.first }
+        prefs.clipTimes = merged.map { it.second }
+        pruneClipRetention()
+    }
+
+    /**
+     * FrostKeys' clipboard retention: unpinned entries older than the set
+     * window are dropped. If the time list ever falls out of sync with the
+     * history (other writers), it is re-based to now instead of deleting
+     * on wrong evidence.
+     */
+    private fun pruneClipRetention() {
+        val hours = prefs.clipRetentionHours
+        if (hours <= 0) return
+        val history = prefs.clipHistory
+        var times = prefs.clipTimes
+        if (times.size != history.size) {
+            prefs.clipTimes = List(history.size) { System.currentTimeMillis() }
+            return
+        }
+        val cutoff = System.currentTimeMillis() - hours * 3600_000L
+        val pinned = prefs.clipPinned.toSet()
+        val kept = history.mapIndexed { i, item -> item to times[i] }
+            .filter { it.second >= cutoff || it.first in pinned }
+        if (kept.size != history.size) {
+            prefs.clipHistory = kept.map { it.first }
+            prefs.clipTimes = kept.map { it.second }
+        }
     }
 
     /** Clips the copying app marked sensitive (Android 13+), e.g. one-time codes and passwords. */
