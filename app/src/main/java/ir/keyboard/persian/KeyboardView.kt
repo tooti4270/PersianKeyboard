@@ -790,7 +790,9 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 if (i >= 0 && current != null && !consumed && current.key.type != KeyType.BACK) {
                     val box = findBox(e.getX(i), e.getY(i))
-                    if (box != null && box !== current && box.key.type != KeyType.BACK) {
+                    if (box != null && box !== current && box.key.type != KeyType.BACK &&
+                        majorMoveToNewKey(current, box, e.getX(i), e.getY(i))
+                    ) {
                         activeBox = box
                         longPressed = false
                         previewAlt = false
@@ -885,13 +887,65 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Squared distance from a point to a rect; 0 while the point is inside. */
+    private fun distSqToRect(r: RectF, x: Float, y: Float): Float {
+        val dx = when {
+            x < r.left -> r.left - x
+            x > r.right -> x - r.right
+            else -> 0f
+        }
+        val dy = when {
+            y < r.top -> r.top - y
+            y > r.bottom -> y - r.bottom
+            else -> 0f
+        }
+        return dx * dx + dy * dy
+    }
+
+    /**
+     * FrostKeys/HeliBoard key detection (their KeyDetector): among the keys
+     * whose enlarged hitbox holds the point, the key whose drawn rect is
+     * NEAREST to the point wins. The old first-in-list match systematically
+     * stole border taps for the upper-left neighbour — the main reason a tap
+     * could type a different letter than the one under his finger. Points
+     * outside every hitbox (the empty margins) fall back to the nearest key,
+     * so edge keys own the space around them, like HeliBoard's edge hitboxes.
+     */
     private fun findBox(x: Float, y: Float): KeyBox? {
         val hx = gap / 2
         val hy = rowGap / 2
-        return boxes.firstOrNull {
-            x >= it.rect.left - hx && x <= it.rect.right + hx &&
-                y >= it.rect.top - hy && y <= it.rect.bottom + hy
+        var best: KeyBox? = null
+        var bestD = Float.MAX_VALUE
+        var near: KeyBox? = null
+        var nearD = Float.MAX_VALUE
+        for (b in boxes) {
+            val r = b.rect
+            val d = distSqToRect(r, x, y)
+            if (d < nearD) {
+                nearD = d
+                near = b
+            }
+            if (x >= r.left - hx && x <= r.right + hx &&
+                y >= r.top - hy && y <= r.bottom + hy && d < bestD
+            ) {
+                bestD = d
+                best = b
+            }
         }
+        return best ?: near
+    }
+
+    /**
+     * HeliBoard's isMajorEnoughMoveToBeOnNewKey, simplified: while a finger
+     * slides, the active key changes only when the finger is clearly inside
+     * the new key, or has travelled a hysteresis distance past the current
+     * key's edge. Border jitter no longer flips the key mid-press — the
+     * bubble he sees is the letter that gets typed.
+     */
+    private fun majorMoveToNewKey(cur: KeyBox, new: KeyBox, x: Float, y: Float): Boolean {
+        if (new.rect.contains(x, y)) return true
+        val hyst = dp(3f)
+        return distSqToRect(cur.rect, x, y) > hyst * hyst
     }
 
     private fun haptic() {
