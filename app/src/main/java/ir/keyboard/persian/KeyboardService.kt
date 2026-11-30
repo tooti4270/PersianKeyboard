@@ -20,6 +20,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
     private var keyboardView: KeyboardView? = null
     private var toolbarView: ToolbarView? = null
     private var panelView: PanelView? = null
+
+    /** Clipboard history stashed by the last "clear history", for its undo bar. */
+    private var clearedClipBackup: List<String>? = null
     private var chipView: ChipView? = null
     private var stripView: StripView? = null
 
@@ -235,10 +238,23 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener, NumpadView.
             if (!prefs.clipStay) showKeyboard()
         }
         pv.onClearHistory = {
+            clearedClipBackup = prefs.clipHistory
             prefs.clipHistory = emptyList()
             pv.clipItems = currentClipText()?.let { listOf(it) } ?: emptyList()
-            pruneClipImages() // stored images of cleared entries go too (pinned ones stay)
+            // no pruneClipImages() here: the undo bar must be able to bring
+            // image entries back whole — the next captured image prunes
+            // orphaned files anyway
             pv.refreshData()
+            pv.showClipUndo()
+        }
+        pv.onUndoClear = {
+            val backup = clearedClipBackup
+            if (backup != null) {
+                clearedClipBackup = null
+                prefs.clipHistory = backup
+                pv.clipItems = mergedClipItems()
+                pv.refreshData()
+            }
         }
         pv.onSearch = { if (pv.gifTabActive()) enterGifSearch() else enterSearch() }
         pv.onGifTabShown = { onGifTabShown() }

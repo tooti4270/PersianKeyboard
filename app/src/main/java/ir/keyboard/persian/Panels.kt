@@ -331,10 +331,40 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         handler.removeCallbacks(clipFlingRunnable)
         handler.removeCallbacks(longPress)
         handler.removeCallbacks(toneRunnable)
+        handler.removeCallbacks(undoHide)
     }
     var onEmoji: ((String) -> Unit)? = null
     var onClipItem: ((String) -> Unit)? = null
     var onClearHistory: (() -> Unit)? = null
+    var onUndoClear: (() -> Unit)? = null
+
+    // FrostKeys-style undo bar after "clear history": the clear is not
+    // final until the bar times out; tapping it brings everything back.
+    private var undoClearVisible = false
+    private var undoTapPending = false
+    private val undoHide = Runnable {
+        undoClearVisible = false
+        invalidate()
+    }
+
+    fun showClipUndo() {
+        undoClearVisible = true
+        handler.removeCallbacks(undoHide)
+        handler.postDelayed(undoHide, 5000)
+        invalidate()
+    }
+
+    private fun hideClipUndo() {
+        undoClearVisible = false
+        handler.removeCallbacks(undoHide)
+    }
+
+    private fun undoBarRect(): RectF? {
+        if (!undoClearVisible || mode != PanelMode.CLIPBOARD) return null
+        val h = dp(42f)
+        val bottom = height - bottomBarH - dp(8f)
+        return RectF(dp(12f), bottom - h, width - dp(12f), bottom)
+    }
     var onPinToggle: ((String) -> Unit)? = null
     var onDeleteClip: ((String) -> Unit)? = null
 
@@ -594,6 +624,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
 
     fun showMode(m: PanelMode) {
         mode = m
+        hideClipUndo()
         freezeRecents() // freeze the Recents order for this visit
         // Ali's rule: the emoji panel ALWAYS reopens on the Recents tab,
         // whichever category was used last time. (Resetting unconditionally
@@ -670,12 +701,19 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
     private fun clipTabItems(): List<String> =
         if (clipTab == 1) clipPinned else clipItems
 
+    /** FrostKeys shows clipboard entries as a two-column card grid. */
+    private val clipCols = 2
+
+    private fun clipCardW(): Float = (width - dp(20f) - clipGap * (clipCols - 1)) / clipCols
+
     private fun clipListViewH(): Float =
         if (height > 0) height - headerH - clipTabsH - bottomBarH else clipListH
 
     private fun clipContentH(): Float {
         val n = clipTabItems().size
-        return if (n == 0) 0f else n * clipCardH + (n - 1) * clipGap
+        if (n == 0) return 0f
+        val rows = (n + clipCols - 1) / clipCols
+        return rows * clipCardH + (rows - 1) * clipGap
     }
 
     private fun maxClipScroll(): Float = maxOf(0f, clipContentH() - clipListViewH())
@@ -1136,16 +1174,21 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 )
             }
             paint.textAlign = Paint.Align.LEFT
+            drawClipUndoBar(canvas)
             return
         }
         clipScrollY = clipScrollY.coerceIn(0f, maxClipScroll())
         canvas.save()
         canvas.clipRect(0f, listTop, width.toFloat(), listBottom)
         val pinnedSet = clipPinned.toSet()
+        val cardW = clipCardW()
         items.forEachIndexed { i, item ->
-            val top = listTop + i * (clipCardH + clipGap) - clipScrollY
+            val row = i / clipCols
+            val col = i % clipCols // col 0 is the rightmost card (RTL first)
+            val left = width - dp(10f) - cardW - col * (cardW + clipGap)
+            val top = listTop + row * (clipCardH + clipGap) - clipScrollY
             if (top + clipCardH < listTop || top > listBottom) return@forEachIndexed
-            drawClipCard(canvas, item, top, badge = clipTab == 0 && item in pinnedSet)
+            drawClipCard(canvas, item, left, top, cardW, badge = clipTab == 0 && item in pinnedSet)
         }
         canvas.restore()
         val maxScroll = maxClipScroll()
@@ -1157,6 +1200,23 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             rect.set(width - dp(5f), thumbY, width - dp(2f), thumbY + thumbH)
             canvas.drawRoundRect(rect, dp(2f), dp(2f), paint)
         }
+        drawClipUndoBar(canvas)
+    }
+
+    /** The undo bar shown for a few seconds after clearing the history. */
+    private fun drawClipUndoBar(canvas: Canvas) {
+        val r = undoBarRect() ?: return
+        paint.color = theme.fnKey
+        rect.set(r)
+        canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+        paint.color = theme.text
+        paint.textSize = dp(13f)
+        paint.textAlign = Paint.Align.RIGHT
+        canvas.drawText("تاریخچه پاک شد", r.right - dp(14f), r.centerY() + dp(5f), paint)
+        paint.textAlign = Paint.Align.LEFT
+        paint.isFakeBoldText = true
+        canvas.drawText("برگرداندن", r.left + dp(14f), r.centerY() + dp(5f), paint)
+        paint.isFakeBoldText = false
     }
 
     /** The two clipboard tabs: تاریخچه (right, RTL first) and ذخیره‌شده‌ها. */
@@ -1186,17 +1246,17 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         paint.textAlign = Paint.Align.LEFT
     }
 
-    /** One clipboard card: two-line text, or a thumbnail + label for images. */
-    private fun drawClipCard(canvas: Canvas, item: String, top: Float, badge: Boolean) {
+    /** One clipboard card in the grid: two-line text, or a thumbnail + label for images. */
+    private fun drawClipCard(canvas: Canvas, item: String, left: Float, top: Float, w: Float, badge: Boolean) {
         paint.color = theme.key
-        rect.set(dp(10f), top, width - dp(10f), top + clipCardH)
+        rect.set(left, top, left + w, top + clipCardH)
         canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
         paint.color = theme.text
         paint.textAlign = Paint.Align.RIGHT
         val imgName = clipImageName(item)
         if (imgName != null) {
             val side = clipCardH - dp(18f)
-            val thumbLeft = width - dp(10f) - dp(9f) - side
+            val thumbLeft = left + w - dp(9f) - side
             val bmp = clipThumb(imgName)
             if (bmp != null) {
                 srcRect.set(0, 0, bmp.width, bmp.height)
@@ -1208,39 +1268,39 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 canvas.drawRoundRect(rect, dp(8f), dp(8f), paint)
                 paint.color = theme.text
             }
-            paint.textSize = dp(14.5f)
-            canvas.drawText("🖼 تصویر کپی‌شده", thumbLeft - dp(10f), top + clipCardH / 2f + dp(5f), paint)
+            paint.textSize = dp(13f)
+            canvas.drawText("🖼 تصویر", thumbLeft - dp(8f), top + clipCardH / 2f + dp(5f), paint)
         } else {
-            paint.textSize = dp(14.5f)
+            paint.textSize = dp(14f)
             var badgeW = 0f
             if (badge) {
                 paint.textSize = dp(10f)
-                badgeW = paint.measureText("ذخیره‌شده") + dp(16f)
-                paint.textSize = dp(14.5f)
+                badgeW = paint.measureText("ذخیره‌شده") + dp(14f)
+                paint.textSize = dp(14f)
             }
-            val maxW = width - dp(48f) - if (badge) badgeW + dp(8f) else 0f
+            val maxW = w - dp(24f) - if (badge) badgeW + dp(6f) else 0f
             val (l1, l2) = wrapTwoLines(item.replace("\n", " "), paint, maxW)
-            val x = width - dp(26f)
+            val x = left + w - dp(13f)
             if (l2 == null) {
                 canvas.drawText(l1, x, top + clipCardH / 2f + dp(5f), paint)
             } else {
                 canvas.drawText(l1, x, top + dp(24f), paint)
                 paint.alpha = 150
-                paint.textSize = dp(13f)
+                paint.textSize = dp(12.5f)
                 canvas.drawText(l2, x, top + dp(47f), paint)
                 paint.alpha = 255
             }
             if (badge) {
-                val bh = dp(22f)
-                val bTop = top + (clipCardH - bh) / 2f
+                val bh = dp(20f)
+                val bTop = top + clipCardH - bh - dp(6f)
                 paint.color = theme.text
                 paint.alpha = 24
-                rect.set(dp(18f), bTop, dp(18f) + badgeW, bTop + bh)
+                rect.set(left + dp(8f), bTop, left + dp(8f) + badgeW, bTop + bh)
                 canvas.drawRoundRect(rect, bh / 2f, bh / 2f, paint)
                 paint.alpha = 175
                 paint.textSize = dp(10f)
                 paint.textAlign = Paint.Align.CENTER
-                canvas.drawText("ذخیره‌شده", dp(18f) + badgeW / 2f, bTop + bh / 2f + dp(3.5f), paint)
+                canvas.drawText("ذخیره‌شده", left + dp(8f) + badgeW / 2f, bTop + bh / 2f + dp(3.5f), paint)
                 paint.alpha = 255
                 paint.color = theme.text
             }
@@ -1641,9 +1701,16 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
         val top = headerH + clipTabsH
         if (y < top || y >= height - bottomBarH) return null
         val rel = y - top + clipScrollY
-        val i = (rel / (clipCardH + clipGap)).toInt()
-        if (rel - i * (clipCardH + clipGap) > clipCardH) return null // the gap between cards
-        val item = clipTabItems().getOrNull(i) ?: return null
+        val row = (rel / (clipCardH + clipGap)).toInt()
+        if (rel - row * (clipCardH + clipGap) > clipCardH) return null // the gap between rows
+        // RTL grid: the first card hugs the right edge
+        val fromRight = width - dp(10f) - x
+        if (fromRight < 0f) return null
+        val cardW = clipCardW()
+        val col = (fromRight / (cardW + clipGap)).toInt()
+        if (col >= clipCols) return null
+        if (fromRight - col * (cardW + clipGap) > cardW) return null // the gap between cards
+        val item = clipTabItems().getOrNull(row * clipCols + col) ?: return null
         return ClipRow.Item(item, item in clipPinned)
     }
 
@@ -1661,6 +1728,10 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 scrollMoved = false
                 downTouchY = e.y
                 lastTouchY = e.y
+                if (mode == PanelMode.CLIPBOARD && undoBarRect()?.contains(e.x, e.y) == true) {
+                    undoTapPending = true
+                    return true
+                }
                 velocityTracker?.recycle()
                 velocityTracker = android.view.VelocityTracker.obtain()
                 velocityTracker?.addMovement(e)
@@ -1720,6 +1791,7 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 deleteHeld = false
+                undoTapPending = false
                 handler.removeCallbacks(deleteRepeat)
                 handler.removeCallbacks(longPress)
                 handler.removeCallbacks(toneRunnable)
@@ -1761,6 +1833,14 @@ class PanelView(context: Context, private val theme: KbTheme) : View(context) {
                 }
                 velocityTracker?.recycle()
                 velocityTracker = null
+                if (undoTapPending) {
+                    undoTapPending = false
+                    hideClipUndo()
+                    onUndoClear?.invoke()
+                    invalidate()
+                    performClick()
+                    return true
+                }
                 if (mode == PanelMode.EMOJI && toneBase != null) {
                     val base = toneBase
                     toneBase = null
